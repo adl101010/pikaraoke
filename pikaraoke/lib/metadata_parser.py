@@ -743,6 +743,35 @@ def has_youtube_id(filename: str) -> bool:
     return bool(youtube_id_suffix(filename))
 
 
+# Bracketed asides ("(Karaoke Version)", "[HD]", "【With Guide Melody】") and the
+# karaoke channels that sign their uploads never say which song it is.
+_SONG_KEY_ASIDE_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]|【[^】]*】")
+_SONG_KEY_CHANNEL_RE = re.compile(
+    r"\b(?:from zoom karaoke|zoom karaoke|sing king|karafun|stingray karaoke)\b"
+)
+_SONG_KEY_NOISE_WORDS = frozenset(
+    "karaoke version lyrics lyric instrumental official video audio hd mv"
+    " with guide melody vocal vocals backing track the".split()
+)
+
+
+def song_key(name: str) -> str:
+    """A key that's equal for two names of the same song, used to spot duplicates.
+
+    Uploads of one song are titled in every order and wrapping: "Goo Goo Dolls -
+    Iris" and "Iris - Goo Goo Dolls | Karaoke Version | KaraFun" are the same
+    song. So the key is the set of meaningful words, sorted. It's deliberately
+    rough: different versions of a song (no guide melody, acoustic) share a key,
+    so callers must suggest, never decide.
+
+    Returns "" when nothing meaningful is left, which must never be matched.
+    """
+    name = unicodedata.normalize("NFKC", name).casefold().replace("_", " ")
+    name = _SONG_KEY_CHANNEL_RE.sub(" ", _SONG_KEY_ASIDE_RE.sub(" ", name))
+    words = {w for w in re.findall(r"\w+", name) if w not in _SONG_KEY_NOISE_WORDS}
+    return " ".join(sorted(words))
+
+
 def has_artist_title_separator(name: str) -> bool:
     """Check if a cleaned name contains an artist-title separator (' - ')."""
     return " - " in name

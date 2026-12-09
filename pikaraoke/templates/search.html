@@ -88,6 +88,13 @@
 		flex: 1;
 		min-width: 0;
 	}
+	.library-copy {
+		margin-top: 0.4em;
+	}
+	.library-copy .button {
+		margin-left: 0.4em;
+		vertical-align: baseline;
+	}
 	.search_result_items_download {
 		flex-shrink: 0;
 	}
@@ -522,7 +529,7 @@
 
 		const items = document.querySelectorAll(".search_result_items li");
 		items.forEach((item) =>
-			item.querySelector("button").addEventListener("click", function () {
+			item.querySelector(".search_result_items_download").addEventListener("click", function () {
 				const url = item.getAttribute("value");
 				const title = item.getAttribute("data-ytTitle");
 				downloadSong(url, title, this, $("#add-to-queue-search").is(":checked"));
@@ -530,6 +537,23 @@
 		);
 
 
+
+		$("#search-results").on("click", ".queue-library-copy", function () {
+			const $btn = $(this);
+			$btn.addClass("is-loading").attr("disabled", true);
+			$.ajax({
+				url: "{{ url_for('queue.enqueue_form') }}",
+				type: "post",
+				data: { song_to_add: $btn.data("path"), song_added_by: getUserCookie() || "" },
+				success: function (data) {
+					const obj = JSON.parse(data);
+					showNotification(obj.success[1], obj.success[0] ? "is-success" : "is-danger");
+				},
+				complete: function () {
+					$btn.removeClass("is-loading").removeAttr("disabled");
+				},
+			});
+		});
 
 		$("#search-results").on("click", ".img-wrapper", function () {
 			const modal = document.getElementById("modal-js-example");
@@ -745,19 +769,35 @@
 			</label>
 		</div>
 		<ul id="search-results" class="search_result_items">
-			{% for title,url,id,channel,duration in search_results %}
-			<li data-ytID="{{id}}" data-ytTitle="{{title}}" value="{{url}}" data-index="{{loop.index0}}">
-				<div class="img-wrapper" data-url="{{url}}">
+			{% for result in search_results %}
+			<li data-ytID="{{result.id}}" data-ytTitle="{{result.title}}" value="{{result.url}}" data-index="{{loop.index0}}">
+				<div class="img-wrapper" data-url="{{result.url}}">
 					<div class="img-frame">
-						<img src="https://img.youtube.com/vi/{{id}}/mqdefault.jpg" />
-						{% if duration %}<span class="duration-badge">{{ duration }}</span>{% endif %}
+						<img src="https://img.youtube.com/vi/{{result.id}}/mqdefault.jpg" />
+						{% if result.duration %}<span class="duration-badge">{{ result.duration }}</span>{% endif %}
 					</div>
 				</div>
 				<div class="search_result_items_meta">
 					<div>
-						{{title}}
-						{% if channel %}<div class="is-size-7 has-text-grey">{{ channel }}</div>{% endif %}
-						<a href="{{url}}" target="_blank" rel="noopener noreferrer" class="is-size-7 has-text-info">YouTube ↗</a>
+						{{result.title}}
+						{% if result.channel %}<div class="is-size-7 has-text-grey">{{ result.channel }}</div>{% endif %}
+						<a href="{{result.url}}" target="_blank" rel="noopener noreferrer" class="is-size-7 has-text-info">YouTube ↗</a>
+						{% if result.library_path %}
+						<div class="library-copy is-size-7">
+							{% if result.same_video %}
+							{# MSG: Shown on a YouTube search result that is already in the song library. #}
+							<span class="has-text-success">{% trans %}Already in your library{% endtrans %}</span>
+							{% else %}
+							{# MSG: Shown on a YouTube search result when the library has a song with the same name, followed by that song's name. #}
+							<span class="has-text-warning">{% trans %}You may already have this:{% endtrans %}</span>
+							<span>{{ result.library_name }}</span>
+							{% endif %}
+							<button class="button is-small is-success is-light queue-library-copy" data-path="{{ result.library_path }}">
+								{# MSG: Button that queues the library's copy of a song instead of downloading it again. #}
+								{% trans %}Queue it{% endtrans %}
+							</button>
+						</div>
+						{% endif %}
 					</div>
 					<button class="button search_result_items_download">Download</button>
 				</div>

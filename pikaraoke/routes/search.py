@@ -69,9 +69,38 @@ def search():
         site_title=site_name,
         title="Search",
         songs=k.song_manager.songs,
-        search_results=search_results,
+        search_results=_with_library_copies(k, search_results) if search_results else None,
         search_string=search_string,
     )
+
+
+def _with_library_copies(k, search_results: list[list[str]]) -> list[dict]:
+    """Search results, each with the library's copy of that song if it has one.
+
+    Guests search YouTube rather than the library, so they often download a
+    different upload of a song that's already there. Pointing out the copy we
+    have lets them queue it instead.
+    """
+    copies = k.song_manager.find_library_copies(
+        [(video_id, title) for title, _url, video_id, _channel, _duration in search_results]
+    )
+    results = []
+    for (title, url, video_id, channel, duration), copy in zip(search_results, copies):
+        result = {
+            "title": title,
+            "url": url,
+            "id": video_id,
+            "channel": channel,
+            "duration": duration,
+            "library_path": None,
+        }
+        if copy:
+            path, same_video = copy
+            result["library_path"] = path
+            result["library_name"] = k.song_manager.display_name_from_path(path)
+            result["same_video"] = same_video
+        results.append(result)
+    return results
 
 
 @search_bp.route("/autocomplete")

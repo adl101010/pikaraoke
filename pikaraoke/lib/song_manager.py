@@ -10,7 +10,7 @@ from pikaraoke.lib.ffmpeg import get_media_duration
 from pikaraoke.lib.get_platform import is_windows
 from pikaraoke.lib.karaoke_database import KaraokeDatabase
 from pikaraoke.lib.library_scanner import build_song_record
-from pikaraoke.lib.metadata_parser import regex_tidy, youtube_id_suffix
+from pikaraoke.lib.metadata_parser import regex_tidy, song_key, youtube_id_suffix
 from pikaraoke.lib.song_list import SongList
 
 # Characters illegal in Windows filenames
@@ -120,6 +120,36 @@ class SongManager:
             logging.warning(f"Couldn't save typed song names to {path}: {e}")
             with contextlib.suppress(OSError):
                 os.remove(temp_path)
+
+    def find_library_copies(self, results: list[tuple[str, str]]) -> list[tuple[str, bool] | None]:
+        """The library's copy of each YouTube search result, if it has one.
+
+        Args:
+            results: (video_id, title) for each result.
+
+        Returns:
+            Per result: (path, True) when the library holds that very video,
+            (path, False) when it holds what looks like the same song from a
+            different upload, or None.
+        """
+        by_id: dict[str, str] = {}
+        by_key: dict[str, str] = {}
+        for path in self.songs:
+            suffix = youtube_id_suffix(path)
+            if suffix:
+                by_id[suffix.strip(" []-")] = path
+            key = song_key(self.filename_from_path(path, tidy=False))
+            if key:
+                by_key.setdefault(key, path)
+        copies: list[tuple[str, bool] | None] = []
+        for video_id, title in results:
+            if video_id in by_id:
+                copies.append((by_id[video_id], True))
+            elif (key := song_key(title)) in by_key:
+                copies.append((by_key[key], False))
+            else:
+                copies.append(None)
+        return copies
 
     def get_duration(self, file_path: str) -> int | None:
         """A song's length in seconds, measured once and then remembered.

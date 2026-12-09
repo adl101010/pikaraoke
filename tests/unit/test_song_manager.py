@@ -349,3 +349,30 @@ class TestTypedNames:
         sm.keep_name_as_typed(_native(song))
         assert song.exists()
         assert sm.display_name_from_path(_native(song)) == "Yuuri - Betelgeuse (No Guide Melody)"
+
+
+class TestFindLibraryCopies:
+    def _manager(self, tmp_path, mock_db, *stems):
+        sm = SongManager(str(tmp_path), db=mock_db)
+        for stem in stems:
+            song = tmp_path / f"{stem}.mp4"
+            song.write_text("fake")
+            sm.songs.add_if_valid(_native(song))
+        return sm
+
+    def test_the_same_video_is_an_exact_copy(self, tmp_path, mock_db):
+        sm = self._manager(tmp_path, mock_db, "Goo Goo Dolls - Iris---bi0hyLXusjo")
+        copies = sm.find_library_copies([("bi0hyLXusjo", "Totally different title")])
+        assert copies == [(_native(tmp_path / "Goo Goo Dolls - Iris---bi0hyLXusjo.mp4"), True)]
+
+    def test_another_upload_of_the_same_song_is_a_likely_copy(self, tmp_path, mock_db):
+        sm = self._manager(tmp_path, mock_db, "Goo Goo Dolls - Iris")
+        copies = sm.find_library_copies([("aaaaaaaaaaa", "Iris - Goo Goo Dolls (Karaoke Version)")])
+        assert copies == [(_native(tmp_path / "Goo Goo Dolls - Iris.mp4"), False)]
+
+    def test_unrelated_results_have_no_copy(self, tmp_path, mock_db):
+        sm = self._manager(tmp_path, mock_db, "Goo Goo Dolls - Iris---bi0hyLXusjo")
+        copies = sm.find_library_copies(
+            [("aaaaaaaaaaa", "Toto - Africa"), ("bbbbbbbbbbb", "(Karaoke Version)")]
+        )
+        assert copies == [None, None]
