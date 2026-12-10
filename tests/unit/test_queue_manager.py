@@ -739,3 +739,25 @@ class TestPublicQueue:
 
         assert "secret-token" not in serialized
         assert "another-token" not in serialized
+
+
+class TestIsQueuedBy:
+    """Only the device that queued a song may take it back out."""
+
+    def test_matching_device(self, queue_manager):
+        queue_manager.enqueue("/songs/song1---abc.mp4", "Alice", device_id="device-alice")
+
+        assert queue_manager.is_queued_by("/songs/song1---abc.mp4", "device-alice")
+
+    def test_other_device(self, queue_manager):
+        queue_manager.enqueue("/songs/song1---abc.mp4", "Alice", device_id="device-alice")
+
+        assert not queue_manager.is_queued_by("/songs/song1---abc.mp4", "device-bob")
+
+    def test_no_device_id_never_matches(self, queue_manager):
+        queue_manager.enqueue("/songs/song1---abc.mp4", "Alice", device_id="")
+
+        assert not queue_manager.is_queued_by("/songs/song1---abc.mp4", "")
+
+    def test_song_not_in_queue(self, queue_manager):
+        assert not queue_manager.is_queued_by("/songs/missing.mp4", "device-alice")

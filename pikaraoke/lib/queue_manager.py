@@ -60,6 +60,11 @@ class QueueManager:
             for public, item in zip(self.public_queue, self.queue)
         ]
 
+    def is_queued_by(self, song_path: str, device_id: str) -> bool:
+        """Whether this device queued the song, which lets a guest take it back out."""
+        index = self._find_song_index(song_path)
+        return bool(device_id) and index != -1 and self.queue[index].get("device_id") == device_id
+
     def is_song_in_queue(self, song_path: str) -> bool:
         """Check if a song is already in the queue."""
         return any(item["file"] == song_path for item in self.queue)

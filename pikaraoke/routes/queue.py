@@ -114,17 +114,23 @@ def reorder(form):
 @queue_bp.route("/queue/edit", methods=["GET"])
 @queue_bp.arguments(QueueEditQuery, location="query")
 def queue_edit(query):
-    """Edit queue items (admin only)."""
+    """Edit queue items (admin only, except that guests may remove their own songs)."""
     is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    k = get_karaoke_instance()
+    admin = is_admin()
+    song = unquote(query.get("song", ""))
+    # Keyed on the device that queued it, like skipping: a matching name grants nothing.
+    own_removal = query["action"] == "delete" and k.queue_manager.is_queued_by(
+        song, get_device_id()
+    )
 
-    if not is_admin():
+    if not admin and not own_removal:
         if is_ajax:
             return json.dumps({"success": False, "error": "Unauthorized"}), 403
         # MSG: Message shown when non-admin tries to edit queue
         flash(_("Unauthorized"), "is-danger")
         return redirect(url_for("queue.queue"))
 
-    k = get_karaoke_instance()
     action = query["action"]
     success = False
     message = ""
@@ -138,8 +144,8 @@ def queue_edit(query):
         broadcast_event("skip", "clear queue")
         success = True
     else:
-        song = unquote(query.get("song", ""))
         song_title = k.song_manager.display_name_from_path(song)
+        singer = next((i.get("user", "") for i in k.queue_manager.queue if i["file"] == song), "")
 
         # MSG labels for each action
         success_labels = {
@@ -163,6 +169,16 @@ def queue_edit(query):
             success = k.queue_manager.move_to_bottom(song)
         else:
             success = k.queue_manager.queue_edit(song, action)
+
+        if success and not admin:
+            k.audit_log.record(
+                singer,
+                # MSG: Audit log entry when a guest removes a song they queued.
+                _("Removed own song"),
+                song_title,
+                get_client_ip(),
+                get_device_id(),
+            )
 
         if action in success_labels:
             message = (

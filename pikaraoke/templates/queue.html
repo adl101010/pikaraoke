@@ -389,6 +389,12 @@
     html += '<span class="is-size-7 has-text-weight-bold is-hidden-tablet" style="width: 100%;">' + escapeHtml(e.title) + '</span>';
     html += '</div>';
     html += generateLengthLabel(e.duration);
+    // Guests can take back a song they queued; admins use the options menu.
+    if (!isAdmin && e.mine) {
+      html += '<button class="button is-small is-danger is-light ml-2 remove-own-song" data-file="' + escape(e.file) + '" data-title="' + escape(e.title) + '">';
+      {# MSG: Button on the queue page that removes a song the guest queued themselves. #}
+      html += '<i class="icon icon-trash-empty mr-1"></i>{{ _("Remove") | forceescape }}</button>';
+    }
     html += '</div></td>';
 
     if (isAdmin) {
@@ -557,6 +563,21 @@
           var file = decodeURIComponent($btn.data('file'));
           var title = decodeURIComponent($btn.data('title'));
           openSongOptions(index, file, title);
+      });
+
+      $(document).on('click', '.remove-own-song', function() {
+          var $btn = $(this);
+          var title = decodeURIComponent($btn.data('title'));
+          {# MSG: Confirmation before a guest removes their own song from the queue, followed by the song's name. #}
+          if (!confirm({{ _("Remove this song from the queue?") | tojson }} + "\n\n" + title)) return;
+          $btn.addClass('is-loading');
+          $.ajax({
+              url: window.pikaraokeConfig.basePath + "/queue/edit?action=delete&song=" + $btn.data('file'),
+              headers: { 'X-Requested-With': 'XMLHttpRequest' }
+          }).fail(function() {
+              $btn.removeClass('is-loading');
+          });
+          // Socket event will trigger queue refresh
       });
 
       // Now-playing options button

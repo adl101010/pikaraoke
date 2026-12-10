@@ -451,6 +451,58 @@ class TestQueueEditSocketUpdates:
         assert len(queue_updates) == 1, "queue_update event should be emitted once"
         assert len(now_playing_updates) == 1, "now_playing_update event should be emitted once"
 
+    @pytest.mark.parametrize(
+        "device,action,allowed",
+        [
+            ("device-1", "delete", True),
+            ("device-2", "delete", False),
+            ("", "delete", False),
+            ("device-1", "top", False),
+        ],
+    )
+    @patch("pikaraoke.routes.queue.is_admin", return_value=False)
+    @patch("pikaraoke.routes.queue.get_device_id")
+    @patch("pikaraoke.routes.queue.get_client_ip", return_value="1.2.3.4")
+    @patch("pikaraoke.routes.queue.get_karaoke_instance")
+    @patch("pikaraoke.routes.queue._", side_effect=lambda x: x)
+    def test_guest_can_only_remove_own_song(
+        self,
+        mock_gettext,
+        mock_get_instance,
+        mock_ip,
+        mock_device,
+        mock_is_admin,
+        client_with_session,
+        queue_env,
+        device,
+        action,
+        allowed,
+    ):
+        """A guest may remove a song their device queued, and do nothing else."""
+        qm, mock_karaoke, _updates, _np = queue_env
+        qm.queue = [
+            {**_make_queue_item(1), "device_id": "device-1"},
+            {**_make_queue_item(2), "device_id": "device-2"},
+        ]
+        mock_get_instance.return_value = mock_karaoke
+        mock_device.return_value = device
+
+        response = client_with_session.get(
+            f"/queue/edit?action={action}&song=/songs/song1.mp4",
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+
+        files = [item["file"] for item in qm.queue]
+        if allowed:
+            assert response.status_code == 200
+            assert files == ["/songs/song2.mp4"]
+            mock_karaoke.audit_log.record.assert_called_once()
+            assert mock_karaoke.audit_log.record.call_args.args[0] == "User1"
+        else:
+            assert response.status_code == 403
+            assert files == ["/songs/song1.mp4", "/songs/song2.mp4"]
+            mock_karaoke.audit_log.record.assert_not_called()
+
     @patch("pikaraoke.routes.queue.is_admin", return_value=True)
     @patch("pikaraoke.routes.queue.get_karaoke_instance")
     def test_queue_reorder_drag_drop_emits_events(
