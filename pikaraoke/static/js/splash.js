@@ -299,6 +299,19 @@ const setupScreensaver = () => {
   }
 }
 
+// Point guests at the QR code: big and centred while idle, and in the empty
+// "Up next" spot while the last queued song plays.
+const updateScanPrompts = () => {
+  const qrShown = !PikaraokeConfig.hideUrl && !PikaraokeConfig.hideOverlay;
+  const idle = !nowPlaying.now_playing && !nowPlaying.up_next;
+  const showHero = qrShown && idle;
+  const showInvite = qrShown && Boolean(nowPlaying.now_playing) && !nowPlaying.up_next;
+  showHero ? $("#scan-hero").fadeIn() : $("#scan-hero").fadeOut();
+  showInvite ? $("#up-next-empty").fadeIn() : $("#up-next-empty").fadeOut();
+  // The corner code would only repeat the big one.
+  $("#qr-code").css("visibility", showHero ? "hidden" : "visible");
+};
+
 const handleNowPlayingUpdate = (np) => {
   nowPlaying = np;
   if (np.now_playing) {
@@ -321,6 +334,8 @@ const handleNowPlayingUpdate = (np) => {
   } else {
     $("#up-next").fadeOut();
   }
+
+  updateScanPrompts();
 
   // Update bg music and video state
   if (np.now_playing || np.up_next) {
@@ -647,8 +662,13 @@ const PREFERENCE_EFFECTS = {
   hide_overlay:        (v) => {
     PikaraokeConfig.hideOverlay = v;
     $("#bottom-container, #top-container").toggle(!v);
+    updateScanPrompts();
   },
-  hide_url:            (v) => { $("#qr-code, #screensaver-qr").toggle(!v); },
+  hide_url:            (v) => {
+    PikaraokeConfig.hideUrl = v;
+    $("#qr-code, #screensaver-qr").toggle(!v);
+    updateScanPrompts();
+  },
   bg_music_volume:     (v) => {
     PikaraokeConfig.bgMusicVolume = v;
     const player = getBackgroundMusicPlayer();
@@ -828,6 +848,7 @@ const setupUIScaling = () => {
     { selector: '#ap-container', origin: 'top left' },
     { selector: '#qr-code', origin: 'bottom left' },
     { selector: '#up-next', origin: 'bottom right' },
+    { selector: '#up-next-empty', origin: 'bottom right' },
     { selector: '#dvd', origin: null },
     { selector: '#your-score-text', origin: null },
     { selector: '#score-number-text', origin: null },
@@ -856,6 +877,7 @@ $(function () {
   setupVideoPlayer();
   setupBackgroundMusicPlayer();
   setupRecapTeaser();
+  updateScanPrompts();
 
   // Handle browser compatibility
   handleUnsupportedBrowser();

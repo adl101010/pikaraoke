@@ -19,6 +19,7 @@
     showSplashClock: "{{ show_splash_clock }}" == 'True',
     screensaverTimeout: parseInt('{{ screensaver_timeout }}') || 0,
     hideOverlay: "{{ hide_overlay }}" == 'True',
+    hideUrl: "{{ hide_url }}" == 'True',
     translations: {
       socketConnectionLost: {{ _('Connection lost. Is the server still running?') | tojson }},
       unsupportedBrowser: {{ _('This browser is not fully supported. You may experience streaming issues. Please use Chrome/Safari/Firefox/Edge for best results.') | tojson }},
@@ -58,6 +59,21 @@
 <div id="logo-container">
   <div>
     <img class="logo" src="{{ url_for('images.logo') }}" width="500px" alt="logo" />
+    {# Shown while nothing is playing or queued: the moment guests ask how to join. #}
+    <div id="scan-hero" style="display: none">
+      <div class="scan-hero-row">
+        <div class="scan-hero-qr">
+          <img src="{{ url_for('images.qrcode') }}" alt="qrcode" />
+        </div>
+        <div class="scan-hero-text stroke">
+          {# MSG: Big heading next to the QR code on the TV while nothing is playing. #}
+          <div class="scan-hero-title">{% trans %}Scan to add a song{% endtrans %}</div>
+          {# MSG: Hint under the "Scan to add a song" heading on the TV. #}
+          <div class="scan-hero-hint">{% trans %}Point your phone's camera at the code{% endtrans %}</div>
+          <div class="scan-hero-url">{{ url }}</div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -76,9 +92,11 @@
 
 <div id="bottom-container" class="overlay">
   <div id="qr-code"{% if hide_url %} style="display: none"{% endif %}>
+    {# MSG: Label above the small QR code in the corner of the TV. #}
+    <div class="qr-label is-size-6 stroke">{% trans %}Scan to add songs{% endtrans %}</div>
     <img
       src="{{ url_for('images.qrcode') }}"
-      width="100px"
+      width="160px"
       style="image-rendering: pixelated"
       alt="qrcode"
     />
@@ -103,6 +121,20 @@
         {% trans %}Next singer:{% endtrans %} </b
       >&nbsp;<i class="icon icon-mic-1" title="Next singer"></i
       ><span id="up-next-singer"></span>
+    </div>
+  </div>
+  {# Takes the "Up next" spot while the last song in the queue plays. #}
+  <div
+    id="up-next-empty"
+    class="is-size-5 stroke has-text-right"
+    style="display: none"
+  >
+    {# MSG: Shown on the TV during a song when nothing else is queued. #}
+    <b class="has-text-warning">{% trans %}Nobody's up next{% endtrans %}</b>
+    <div class="has-text-white">
+      <i class="icon icon-left-big"></i>
+      {# MSG: Shown under "Nobody's up next", pointing at the QR code in the corner. #}
+      {% trans %}Scan the code to sing{% endtrans %}
     </div>
   </div>
 </div>
@@ -254,8 +286,54 @@
   #qr-code {
     max-width: 25%;
   }
-  #up-next {
+  #up-next,
+  #up-next-empty {
     max-width: 75%;
+  }
+  .qr-label {
+    color: white;
+    font-weight: bold;
+    margin-bottom: 4px;
+  }
+  #logo-container > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4vh;
+  }
+  .scan-hero-row {
+    display: flex;
+    align-items: center;
+    gap: 4vh;
+  }
+  .scan-hero-qr {
+    background: white;
+    padding: 1.5vh;
+    border-radius: 12px;
+  }
+  .scan-hero-qr img {
+    display: block;
+    width: 40vh;
+    height: 40vh;
+    image-rendering: pixelated;
+  }
+  .scan-hero-text {
+    color: white;
+    max-width: 45vw;
+  }
+  .scan-hero-title {
+    font-size: 7vh;
+    font-weight: bold;
+    line-height: 1.1;
+  }
+  .scan-hero-hint {
+    font-size: 3.2vh;
+    margin-top: 2vh;
+  }
+  .scan-hero-url {
+    font-size: 2.6vh;
+    color: #bbb;
+    margin-top: 1vh;
   }
   .video-container {
     position: absolute;
