@@ -215,13 +215,19 @@
 ></div>
 
 <div class="fw-fh-container">
-  <div id="screensaver" style="visibility: hidden; --pikaraoke-logo-url: url('{{ url_for("images.logo") }}');">
+  <div id="screensaver" style="visibility: hidden">
+    {# Drifts around to spare the TV from burn-in, big enough to scan from the room. #}
     <div id="dvd">
+      <img class="dvd-logo" src="{{ url_for('images.logo') }}" alt="logo" />
       <div id="screensaver-qr"{% if hide_url %} style="display: none"{% endif %}>
-        <div style="text-align: right">
-          <img src="{{ url_for('images.qrcode') }}" width="30%" height="30%" />
+        <div class="dvd-qr">
+          <img src="{{ url_for('images.qrcode') }}" alt="qrcode" />
         </div>
-        <div>{{ hostap_info[0] }}<br />{{ url }}</div>
+        <div class="dvd-text">
+          {# MSG: Big text next to the QR code on the TV screensaver. #}
+          <div class="dvd-title">{% trans %}Scan to sing{% endtrans %}</div>
+          <div class="dvd-url">{{ hostap_info[0] }}<br />{{ url }}</div>
+        </div>
       </div>
     </div>
   </div>
