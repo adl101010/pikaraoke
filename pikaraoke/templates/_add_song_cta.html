@@ -1,0 +1,11 @@
+{# Shown on Home and Queue while this guest has nothing queued, so a first-timer's
+   next step is the biggest thing on the page. The page's countdown code reveals it. #}
+<div id="add-song-cta" class="has-text-centered mb-4 is-hidden">
+	<a class="button is-success is-medium is-rounded" href="{{ url_for('search.search') }}">
+		<i class="icon icon-mic-1 mr-1"></i>
+		{# MSG: Big button on the home and queue pages that opens the page for adding a song. #}
+		{% trans %}Add a song{% endtrans %}
+	</a>
+	{# MSG: Under the big "Add a song" button while the guest has no songs in the queue. #}
+	<p class="has-text-grey mt-2 is-size-7">{% trans %}You have nothing queued yet{% endtrans %}</p>
+</div>

@@ -33,6 +33,8 @@ def _unblocked_karaoke():
     """A MagicMock karaoke instance with the block check passing through."""
     k = MagicMock()
     k.ip_blocklist.is_blocked.return_value = False
+    k.queue_manager.queue = []
+    k.get_now_playing.return_value = {"now_playing": None}
     return k
 
 
@@ -158,6 +160,90 @@ class TestQueueRoutes:
         response = client.delete("/queue/downloads/errors/999")
         assert response.status_code == 404
         assert json.loads(response.data)["success"] is False
+
+
+class TestPlaceInLine:
+    """A successful enqueue tells the guest how many songs are ahead and roughly how long."""
+
+    @pytest.fixture
+    def karaoke(self, tmp_path):
+        durations = {"/songs/a.mp4": 200, "/songs/b.mp4": 100, "/songs/c.mp4": None}
+        qm = QueueManager(
+            preferences=PreferenceManager(config_file_path=str(tmp_path / "config.ini")),
+            events=EventSystem(),
+            get_now_playing_user=lambda: None,
+            filename_from_path=lambda path, *args: path.split("/")[-1].split(".")[0],
+            get_available_songs=lambda: [],
+            get_duration=lambda path: durations.get(path, 180),
+        )
+        k = MagicMock()
+        k.ip_blocklist.is_blocked.return_value = False
+        k.queue_manager = qm
+        k.song_manager.display_name_from_path.return_value = "Artist - Song"
+        k.get_now_playing.return_value = {"now_playing": None}
+        with (
+            patch("pikaraoke.routes.queue.get_karaoke_instance", return_value=k),
+            patch("pikaraoke.routes.queue.broadcast_event"),
+            patch("pikaraoke.routes.queue._", side_effect=lambda x: x),
+            patch("pikaraoke.lib.queue_manager._", side_effect=lambda x: x),
+        ):
+            yield k
+
+    def _queue(self, client, song, user="Frank"):
+        return json.loads(client.get(f"/enqueue?song={song}&user={user}").data)
+
+    def test_first_song_with_nothing_playing_has_nobody_ahead(self, karaoke, client):
+        place = self._queue(client, "/songs/a.mp4")["place"]
+        assert place == {"songs_ahead": 0, "wait_seconds": 0, "wait_is_minimum": False}
+
+    def test_counts_songs_ahead_and_what_is_left_of_the_current_one(self, karaoke, client):
+        karaoke.queue_manager.enqueue("/songs/a.mp4", "Alice")
+        karaoke.queue_manager.enqueue("/songs/b.mp4", "Bob")
+        karaoke.get_now_playing.return_value = {
+            "now_playing": "Song on now",
+            "now_playing_duration": 240,
+            "now_playing_position": 60,
+        }
+
+        place = self._queue(client, "/songs/d.mp4")["place"]
+
+        assert place == {
+            "songs_ahead": 3,
+            "wait_seconds": 200 + 100 + 180,
+            "wait_is_minimum": False,
+        }
+
+    def test_song_that_has_not_reported_a_position_counts_in_full(self, karaoke, client):
+        karaoke.get_now_playing.return_value = {
+            "now_playing": "Song on now",
+            "now_playing_duration": 240,
+            "now_playing_position": None,
+        }
+
+        place = self._queue(client, "/songs/a.mp4")["place"]
+
+        assert place == {"songs_ahead": 1, "wait_seconds": 240, "wait_is_minimum": False}
+
+    def test_unknown_lengths_make_the_wait_a_minimum(self, karaoke, client):
+        karaoke.queue_manager.enqueue("/songs/c.mp4", "Alice")
+
+        place = self._queue(client, "/songs/a.mp4")["place"]
+
+        assert place == {"songs_ahead": 1, "wait_seconds": 0, "wait_is_minimum": True}
+
+    def test_fair_queue_position_is_looked_up_not_assumed_last(self, karaoke, client):
+        karaoke.queue_manager._preferences.set("enable_fair_queue", True)
+        karaoke.queue_manager.enqueue("/songs/a.mp4", "Alice")
+        karaoke.queue_manager.enqueue("/songs/b.mp4", "Alice")
+
+        place = self._queue(client, "/songs/d.mp4", user="Bob")["place"]
+
+        assert [item["user"] for item in karaoke.queue_manager.queue] == ["Alice", "Bob", "Alice"]
+        assert place["songs_ahead"] == 1
+
+    def test_failed_enqueue_has_no_place(self, karaoke, client):
+        self._queue(client, "/songs/a.mp4")
+        assert "place" not in self._queue(client, "/songs/a.mp4")
 
 
 class TestQueueApiContract:

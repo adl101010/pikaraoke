@@ -240,7 +240,7 @@
 		$("#direct-download-button").click(function () {
 			var url = $("#direct-download-url").val();
 			if (!url) return;
-			downloadSong(url, "", this, $("#add-to-queue-direct").is(":checked"));
+			downloadSong(url, "", this, $("#add-to-queue-on-download").is(":checked"));
 		});
 
 		$("#add-queue-link").click(function () {});
@@ -415,12 +415,7 @@
 					type: "post",
 					data: $("#queue-form").serialize(),
 					success: function (data) {
-						var obj = JSON.parse(data);
-						if (obj.success[0]) {
-							showNotification(obj.success[1], "is-success");
-						} else {
-							showNotification(obj.success[1], "is-danger");
-						}
+						notifyQueued(JSON.parse(data));
 						$select[0].selectize.clear();
 					},
 				});
@@ -484,13 +479,11 @@
 			});
 		});
 
-		$("#add-to-queue-direct, #add-to-queue-search").change(function () {
+		$("#add-to-queue-on-download").change(function () {
 			Cookies.set("add-to-queue-on-download", $(this).is(":checked"), {
 				expires: 365,
 			});
-			// Sync both checkboxes to have the same state
-			var isChecked = $(this).is(":checked");
-			$("#add-to-queue-direct, #add-to-queue-search").prop("checked", isChecked);
+			labelDownloadButtons();
 		});
 
 		function downloadSong(songUrl, songTitle, button, addToQueue) {
@@ -532,7 +525,7 @@
 			item.querySelector(".search_result_items_download").addEventListener("click", function () {
 				const url = item.getAttribute("value");
 				const title = item.getAttribute("data-ytTitle");
-				downloadSong(url, title, this, $("#add-to-queue-search").is(":checked"));
+				downloadSong(url, title, this, $("#add-to-queue-on-download").is(":checked"));
 			})
 		);
 
@@ -546,8 +539,7 @@
 				type: "post",
 				data: { song_to_add: $btn.data("path"), song_added_by: getUserCookie() || "" },
 				success: function (data) {
-					const obj = JSON.parse(data);
-					showNotification(obj.success[1], obj.success[0] ? "is-success" : "is-danger");
+					notifyQueued(JSON.parse(data));
 				},
 				complete: function () {
 					$btn.removeClass("is-loading").removeAttr("disabled");
@@ -623,6 +615,15 @@
 		$("#youtube-thumb").attr("src", img_src);
 	}
 
+	// "Sing this" when a download also queues the song, plain "Download" when it doesn't.
+	function labelDownloadButtons() {
+		var $results = $("#search-results");
+		var queue = $("#add-to-queue-on-download").is(":checked");
+		$results
+			.find(".search_result_items_download")
+			.text($results.data(queue ? "label-queue" : "label-download"));
+	}
+
 	function restoreCheckboxStates() {
 		// Restore "Include non-karaoke matches" checkbox state
 		var includeNonKaraoke = Cookies.get("include-non-karaoke");
@@ -634,12 +635,13 @@
 		var addToQueue = Cookies.get("add-to-queue-on-download");
 		if (addToQueue !== undefined) {
 			var shouldCheck = addToQueue === "true";
-			$("#add-to-queue-direct, #add-to-queue-search").prop("checked", shouldCheck);
+			$("#add-to-queue-on-download").prop("checked", shouldCheck);
+			labelDownloadButtons();
 		}
 	}
 </script>
 {% endblock %} {% block header %} {# MSG: Title for the search page. #}
-<h1>{% block title %}{% trans %}Search / Add New{% endtrans %}{% endblock %}</h1>
+<h1>{% block title %}{% trans %}Add a song{% endtrans %}{% endblock %}</h1>
 {% endblock %} {% block content %}
 
 <div>
@@ -654,7 +656,7 @@
 				</div>
 				<div class="control">
 					{# MSG: Submit button on the search form for searching YouTube. #}
-					<a class="button is-warning" id="search-link">{% trans %}Search{% endtrans %}</a>
+					<a class="button is-warning" id="search-link">{% trans %}Search YouTube{% endtrans %}</a>
 					{# MSG: Submit button on the search form when selecting a locally downloaded song. The button adds it to
 					the queue. #}
 					<a class="button is-info" id="add-queue-link">{% trans %}Add to queue{% endtrans %}</a>
@@ -682,12 +684,12 @@
 						</div>
 						<div class="column has-text-warning-light">
 							<p class="mb-1 is-italic">
-								{# MSG: Help text below the search bar. #} {% trans -%}- Type a song (title/artist) to search
-								the available songs and click 'Add to queue' to add it to the queue. {%- endtrans %}
+								{# MSG: Help text below the search bar. #} {% trans -%}Type a song or artist, pick one from
+								the list, then tap Add to queue. {%- endtrans %}
 							</p>
 							<p class="is-italic">
-								{# MSG: Additonal help text below the search bar. #} {% trans -%}- If the song doesn't appear in
-								the "Available Songs" dropdown, click 'Search' to find it on Youtube {%- endtrans %}
+								{# MSG: Additonal help text below the search bar. #} {% trans -%}Not in the list? Tap Search
+								YouTube to find it online. {%- endtrans %}
 							</p>
 						</div>
 					</div>
@@ -720,9 +722,9 @@
 					/>
 					<div class="field" style="margin-top: 5px">
 						<label class="checkbox is-flex is-align-items-center">
-							<input type="checkbox" class="checkbox" checked id="add-to-queue-direct" />
+							<input type="checkbox" class="checkbox" checked id="add-to-queue-on-download" />
 							{# MSG: Checkbox label which marks the song to be added to the queue after it finishes downloading.
-							#} {% trans %}Add to queue once downloaded{% endtrans %}
+							Applies to both the direct download and the search results. #} {% trans %}Add to queue once downloaded{% endtrans %}
 						</label>
 					</div>
 					<div class="has-text-right" style="margin-top: 5px">
@@ -761,14 +763,16 @@
 			<small><i>'{{search_string}}'</i></small>
 			{%- endtrans %}
 		</label>
-		<div class="field">
-			<label class="checkbox is-flex is-align-items-center">
-				<input type="checkbox" checked id="add-to-queue-search" class="checkbox" />
-				{# MSG: Checkbox label which marks the song to be added to the queue after it finishes downloading. #} {%
-				trans %}Add to queue once downloaded{% endtrans %}
-			</label>
-		</div>
-		<ul id="search-results" class="search_result_items">
+		{# The add-to-queue checkbox lives under Advanced: guests leave it on, and the
+		   button says what it will do -- "Sing this" queues, "Download" only fetches. #}
+		<ul
+			id="search-results"
+			class="search_result_items"
+			{# MSG: Button on a YouTube search result that downloads the song and adds it to the queue. #}
+			data-label-queue="{{ _('Sing this') }}"
+			{# MSG: Button on a YouTube search result when "Add to queue once downloaded" is turned off under Advanced. #}
+			data-label-download="{{ _('Download') }}"
+		>
 			{% for result in search_results %}
 			<li data-ytID="{{result.id}}" data-ytTitle="{{result.title}}" value="{{result.url}}" data-index="{{loop.index0}}">
 				<div class="img-wrapper" data-url="{{result.url}}">
@@ -799,7 +803,7 @@
 						</div>
 						{% endif %}
 					</div>
-					<button class="button search_result_items_download">Download</button>
+					<button class="button is-success search_result_items_download">{{ _('Sing this') }}</button>
 				</div>
 			</li>
 			{% endfor %}

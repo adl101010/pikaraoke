@@ -103,7 +103,9 @@
     var duration = np && np.now_playing_duration;
     var remaining = duration ? duration - window.queuePageClock.position : null;
     window.queuePage_renderTotal(remaining);
-    renderYourTurn(document.getElementById("your-turn"), computeYourTurn(window.queuePageState.queue, np, remaining));
+    var turn = computeYourTurn(window.queuePageState.queue, np, remaining);
+    renderYourTurn(document.getElementById("your-turn"), turn);
+    $("#add-song-cta").toggleClass("is-hidden", turn.state !== "none");
   };
 
   // SPA navigation re-runs this script on every visit, so drop the previous
@@ -582,6 +584,8 @@
 {% endblock %}
 
 {% block content %}
+
+{% include "_add_song_cta.html" %}
 
 <div id="your-turn" class="your-turn is-hidden"></div>
 <table class="table is-striped" id="auto-refresh" style="margin-bottom: 30px">

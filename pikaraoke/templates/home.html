@@ -85,7 +85,9 @@
 		if (!document.getElementById("queue-total")) return;
 		var remaining = scrubDuration ? scrubDuration - scrubPosition : null;
 		renderQueueTotal(remaining);
-		renderYourTurn(document.getElementById("your-turn"), computeYourTurn(lastQueue, lastNowPlaying, remaining));
+		var turn = computeYourTurn(lastQueue, lastNowPlaying, remaining);
+		renderYourTurn(document.getElementById("your-turn"), turn);
+		$("#add-song-cta").toggleClass("is-hidden", turn.state !== "none");
 	}
 
 	// How long until the queue is empty, counting the song on now, so a glance
@@ -455,6 +457,8 @@
 	/>{% endblock %}
 </h1>
 {% endblock %} {% block content %}
+
+{% include "_add_song_cta.html" %}
 
 <div class="columns">
 <div class="column">

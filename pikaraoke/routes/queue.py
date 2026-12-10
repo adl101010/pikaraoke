@@ -192,10 +192,36 @@ def _do_enqueue(song: str, user: str) -> str:
     device_id = get_device_id()
     rc = k.queue_manager.enqueue(song, user, device_id=device_id)
     broadcast_event("queue_update")
+    response: dict = {"song": song_title, "success": rc}
     if rc[0]:
         k.db.record_device(device_id, user)
         k.audit_log.record(user, _("Queued song"), song_title, get_client_ip(), device_id)
-    return json.dumps({"song": song_title, "success": rc})
+        response["place"] = _place_in_line(k, song)
+    return json.dumps(response)
+
+
+def _place_in_line(k, song: str) -> dict:
+    """How many songs come before a just-queued one, and roughly how long they take.
+
+    Lets a new guest know when they're up the moment they queue. The fair queue
+    can slot a song in mid-queue, so its position is looked up, not assumed to
+    be last. Counts what's left of the song on now; a song whose length isn't
+    known adds nothing and marks the wait as a minimum, like the queue total.
+    """
+    queue = k.queue_manager.queue
+    index = next((i for i, item in enumerate(queue) if item["file"] == song), len(queue))
+    lengths = [item.get("duration") for item in queue[:index]]
+    now = k.get_now_playing()
+    if now.get("now_playing"):
+        # No position yet means the player hasn't reported in: it's at the start.
+        duration, position = now.get("now_playing_duration"), now.get("now_playing_position") or 0
+        lengths.append(max(0, duration - position) if duration else None)
+    known = [length for length in lengths if isinstance(length, (int, float))]
+    return {
+        "songs_ahead": len(lengths),
+        "wait_seconds": round(sum(known)),
+        "wait_is_minimum": len(known) < len(lengths),
+    }
 
 
 @queue_bp.route("/enqueue", methods=["GET"])

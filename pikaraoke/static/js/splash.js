@@ -520,7 +520,7 @@ const setupOverlayMenus = () => {
       $('#menu-container iframe').attr('src', '');
       showMenu = false;
     } else {
-      setUserCookie();
+      // The menu is the home page in a frame; it asks for a name itself if needed.
       $("#menu-container").show();
       $("#menu-container iframe").attr("src", withBasePath("/"));
       showMenu = true;

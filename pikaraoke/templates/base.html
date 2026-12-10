@@ -80,7 +80,19 @@
       // {# MSG: Tag on the your-turn card when the host has paused the song, so the countdown has stopped. #}
       yourTurnPaused: {{ _("Paused") | tojson }},
       // {# MSG: On the your-turn card when the guest has more songs queued after this one. SONG_COUNT is replaced with a number. #}
-      yourTurnMore: {{ _("+SONG_COUNT more after") | tojson }}
+      yourTurnMore: {{ _("+SONG_COUNT more after") | tojson }},
+      // {# MSG: Under "Song added to the queue" when the guest's song is the very next one. #}
+      queuedNext: {{ _("You're up next") | tojson }},
+      // {# MSG: Under "Song added to the queue". SONG_COUNT is replaced with e.g. "3 songs", WAIT_TIME with e.g. "about 12 min". #}
+      queuedAhead: {{ _("SONG_COUNT ahead of you · WAIT_TIME") | tojson }},
+      // {# MSG: Under "Song added to the queue" when no song lengths are known. SONG_COUNT is replaced with e.g. "3 songs". #}
+      queuedAheadNoTime: {{ _("SONG_COUNT ahead of you") | tojson }},
+      // {# MSG: Rough wait until the guest sings. MINUTES is replaced with a number. #}
+      queuedWaitAbout: {{ _("about MINUTES min") | tojson }},
+      // {# MSG: Rough wait until the guest sings, when some song lengths aren't known yet. MINUTES is replaced with a number. #}
+      queuedWaitAtLeast: {{ _("at least MINUTES min") | tojson }},
+      // {# MSG: Link in the "Song added to the queue" message that opens the queue page. #}
+      seeTheQueue: {{ _("See the queue") | tojson }}
     };
 
     function generateRandomString(length) {
@@ -274,29 +286,50 @@
       setTimeout(function () {$("#notification-alt").removeClass(categoryClass)}, timeout + 750)
     }
 
-    function setUserCookie(reload=false) {
-      var user = Cookies.get("user");
-      if (!user) {
-        // window.prompt can throw instead of returning null -- sandboxed iframes,
-        // some kiosk/webview browsers, and dialog-spam protection can all refuse it.
-        // A failure here must not break the rest of page init (nav highlighting, etc).
-        let name = null;
-        try {
-          name = window.prompt(
-            // {# MSG: Prompt which asks the user their name when they first try to add to the queue. #}
-            {{ _('Please enter your name. This will show up next to the songs you queue up from this device.') | tojson }}
-          );
-        } catch (e) {
-          console.warn("Name prompt unavailable:", e);
-        }
-        if (name) {
-          Cookies.set("user", name, { expires: 3650, path: window.pikaraokeConfig.cookiePath });
-        }
-        else {
-          Cookies.set("user", `Anon-${generateRandomString(4)}`, { expires: 3650 });
-        }
-        reload && location.reload();
+    // The enqueue routes' reply, as a notification. A successful one also says
+    // where the song landed in line, so a new guest knows when they're up.
+    function notifyQueued(obj) {
+      var place = obj.place;
+      if (!obj.success[0] || !place) {
+        showNotification(obj.success[1], obj.success[0] ? "is-success" : "is-danger");
+        return;
       }
+      var t = window.translations;
+      var line = t.queuedNext;
+      if (place.songs_ahead > 0) {
+        var minutes = String(Math.max(1, Math.round(place.wait_seconds / 60)));
+        var wait = (place.wait_is_minimum ? t.queuedWaitAtLeast : t.queuedWaitAbout).replace("MINUTES", minutes);
+        line = (place.wait_seconds > 0 ? t.queuedAhead.replace("WAIT_TIME", wait) : t.queuedAheadNoTime)
+          .replace("SONG_COUNT", formatSongCount(place.songs_ahead));
+      }
+      showNotification(obj.success[1], "is-success", 7000);
+      $("#notification-alt .flash").html(
+        escapeHtml(obj.success[1]) +
+        '<div class="queued-line">' + escapeHtml(line) + "</div>" +
+        '<a class="queued-link" href="' + window.pikaraokeConfig.basePath + '/queue">' + escapeHtml(t.seeTheQueue) + "</a>"
+      );
+    }
+
+    // First visit from this device: a welcome card that explains how the night
+    // works and asks for the name shown next to their songs. Every action needs
+    // a name, so leaving it blank picks an Anon one rather than blocking them.
+    function welcomeNewGuest() {
+      if (Cookies.get("user")) return;
+      $("#welcome-modal").addClass("is-active");
+      $("#welcome-form").off("submit").on("submit", function (e) {
+        e.preventDefault();
+        var name = $("#welcome-name").val().trim() || `Anon-${generateRandomString(4)}`;
+        Cookies.set("user", name, { expires: 3650, path: window.pikaraokeConfig.cookiePath });
+        // Pages read the name when they load, so hand it to the one already showing.
+        $(".song_added_by").val(name);
+        showCurrentUser(name);
+        $("#welcome-modal").removeClass("is-active");
+      });
+    }
+
+    function showCurrentUser(name) {
+      $("#current-user span").text(name);
+      $("#current-user").removeClass("is-hidden");
     }
 
     function getUserCookie() {
@@ -307,9 +340,9 @@
       connectSocket();
 
       {% if not blank_page %}
-      // Prompt for a name on first visit to any page, not just Search/Browse,
+      // Ask for a name on first visit to any page, not just Search/Browse,
       // so actions aren't attributed to an anonymous/unknown user.
-      setUserCookie();
+      welcomeNewGuest();
       {% endif %}
 
       $("#notification-close").click(function () {
@@ -356,11 +389,7 @@
 
       // handle current user display
       var currentUser = Cookies.get("user");
-
-      if (currentUser) {
-        $("#current-user span").text(currentUser)
-        $("#current-user").removeClass("is-hidden");
-      };
+      if (currentUser) showCurrentUser(currentUser);
 
       // Username change handler is now in spa-navigation.js
 
@@ -373,6 +402,26 @@
 <style>
   .navbar-item > i {
     margin-right: 2px;
+  }
+  .welcome-card {
+    max-width: 420px;
+    margin: 0 15px;
+  }
+  .welcome-steps {
+    margin: 0 0 1em 1.2em;
+  }
+  .welcome-steps li {
+    margin-bottom: 0.5em;
+  }
+  .queued-line {
+    margin-top: 4px;
+    font-weight: bold;
+  }
+  .base-notification a.queued-link {
+    display: inline-block;
+    margin-top: 4px;
+    color: inherit;
+    text-decoration: underline;
   }
   .base-notification {
     position: fixed;
@@ -430,9 +479,9 @@
           <span>{% trans %}Queue{% endtrans %}</span>
         </a>
         <a id="search" class="navbar-item" href="{{ url_for('search.search') }}">
-          <i class="icon icon-search-1" title="Search"></i>
-          {# MSG: Navigation link for the search page add songs to the queue. #}
-          <span>{% trans %}Search{% endtrans %}</span>
+          <i class="icon icon-search-1" title="{{ _('Add a song') }}"></i>
+          {# MSG: Navigation link for the search page, where guests add songs to the queue. #}
+          <span>{% trans %}Add a song{% endtrans %}</span>
         </a>
         <a id="browse" class="navbar-item" href="{{ url_for('files.browse') }}">
           <i class="icon icon-folder-open-empty" title="Library"></i>
@@ -473,6 +522,32 @@
     </div>
     {% endfor %}
     {% endif %}
+
+    <div id="welcome-modal" class="modal">
+      <div class="modal-background"></div>
+      <div class="modal-card welcome-card">
+        <section class="modal-card-body">
+          {# MSG: Heading of the card a guest sees the first time they open the site. #}
+          <h2 class="title is-4">{% trans %}Welcome to karaoke{% endtrans %}</h2>
+          <ol class="welcome-steps">
+            {# MSG: First step on the welcome card. #}
+            <li>{% trans %}Enter your name so everyone knows who's up{% endtrans %}</li>
+            {# MSG: Second step on the welcome card. "Add a song" is the name of the menu link to the search page. #}
+            <li>{% trans %}Tap <b>Add a song</b> and pick one{% endtrans %}</li>
+            {# MSG: Third step on the welcome card. #}
+            <li>{% trans %}Watch the screen for your name, then grab the mic{% endtrans %}</li>
+          </ol>
+          <form id="welcome-form">
+            {# MSG: Placeholder of the name box on the welcome card. #}
+            <input id="welcome-name" class="input mb-3" type="text" autocomplete="nickname" placeholder="{{ _('Your name') }}" />
+            <div class="has-text-right">
+              {# MSG: Button that saves the guest's name and closes the welcome card. #}
+              <button type="submit" class="button is-success">{% trans %}Let's go{% endtrans %}</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
 
     <!-- Alternate notification for js-fired notifications using showNotification -->
     <div id="notification-alt" class="notification base-notification" style="display: none">
