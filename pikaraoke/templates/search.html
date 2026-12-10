@@ -483,7 +483,6 @@
 			Cookies.set("add-to-queue-on-download", $(this).is(":checked"), {
 				expires: 365,
 			});
-			labelDownloadButtons();
 		});
 
 		function downloadSong(songUrl, songTitle, button, addToQueue) {
@@ -520,14 +519,12 @@
 			});
 		}
 
-		const items = document.querySelectorAll(".search_result_items li");
-		items.forEach((item) =>
-			item.querySelector(".search_result_items_download").addEventListener("click", function () {
-				const url = item.getAttribute("value");
-				const title = item.getAttribute("data-ytTitle");
-				downloadSong(url, title, this, $("#add-to-queue-on-download").is(":checked"));
-			})
-		);
+		$("#search-results").on("click", ".search_result_items_download", function () {
+			const item = this.closest("li");
+			const url = item.getAttribute("value");
+			const title = item.getAttribute("data-ytTitle");
+			downloadSong(url, title, this, $("#add-to-queue-on-download").is(":checked"));
+		});
 
 
 
@@ -615,15 +612,6 @@
 		$("#youtube-thumb").attr("src", img_src);
 	}
 
-	// "Sing this" when a download also queues the song, plain "Download" when it doesn't.
-	function labelDownloadButtons() {
-		var $results = $("#search-results");
-		var queue = $("#add-to-queue-on-download").is(":checked");
-		$results
-			.find(".search_result_items_download")
-			.text($results.data(queue ? "label-queue" : "label-download"));
-	}
-
 	function restoreCheckboxStates() {
 		// Restore "Include non-karaoke matches" checkbox state
 		var includeNonKaraoke = Cookies.get("include-non-karaoke");
@@ -636,7 +624,6 @@
 		if (addToQueue !== undefined) {
 			var shouldCheck = addToQueue === "true";
 			$("#add-to-queue-on-download").prop("checked", shouldCheck);
-			labelDownloadButtons();
 		}
 	}
 </script>
@@ -763,16 +750,7 @@
 			<small><i>'{{search_string}}'</i></small>
 			{%- endtrans %}
 		</label>
-		{# The add-to-queue checkbox lives under Advanced: guests leave it on, and the
-		   button says what it will do -- "Sing this" queues, "Download" only fetches. #}
-		<ul
-			id="search-results"
-			class="search_result_items"
-			{# MSG: Button on a YouTube search result that downloads the song and adds it to the queue. #}
-			data-label-queue="{{ _('Sing this') }}"
-			{# MSG: Button on a YouTube search result when "Add to queue once downloaded" is turned off under Advanced. #}
-			data-label-download="{{ _('Download') }}"
-		>
+		<ul id="search-results" class="search_result_items">
 			{% for result in search_results %}
 			<li data-ytID="{{result.id}}" data-ytTitle="{{result.title}}" value="{{result.url}}" data-index="{{loop.index0}}">
 				<div class="img-wrapper" data-url="{{result.url}}">
@@ -803,7 +781,11 @@
 						</div>
 						{% endif %}
 					</div>
-					<button class="button is-success search_result_items_download">{{ _('Sing this') }}</button>
+					{# The library already has this exact video: Queue it is the only sensible choice. #}
+					{% if not result.same_video %}
+					{# MSG: Button on a YouTube search result that downloads the song (and queues it, unless turned off under Advanced). #}
+					<button class="button search_result_items_download">{% trans %}Download{% endtrans %}</button>
+					{% endif %}
 				</div>
 			</li>
 			{% endfor %}
