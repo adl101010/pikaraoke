@@ -519,7 +519,7 @@
 			});
 		}
 
-		$("#search-results").on("click", ".search_result_items_download", function () {
+		$("#search-results").on("click", ".search_result_items_download:not(.queue-library-copy)", function () {
 			const item = this.closest("li");
 			const url = item.getAttribute("value");
 			const title = item.getAttribute("data-ytTitle");
@@ -773,16 +773,21 @@
 							{# MSG: Shown on a YouTube search result when the library has a song with the same name, followed by that song's name. #}
 							<span class="has-text-warning">{% trans %}You may already have this:{% endtrans %}</span>
 							<span>{{ result.library_name }}</span>
-							{% endif %}
 							<button class="button is-small is-success is-light queue-library-copy" data-path="{{ result.library_path }}">
 								{# MSG: Button that queues the library's copy of a song instead of downloading it again. #}
 								{% trans %}Queue it{% endtrans %}
 							</button>
+							{% endif %}
 						</div>
 						{% endif %}
 					</div>
-					{# The library already has this exact video: Queue it is the only sensible choice. #}
-					{% if not result.same_video %}
+					{# The library already has this exact video, so queue that copy instead of downloading. #}
+					{% if result.same_video %}
+					<button class="button is-success is-light search_result_items_download queue-library-copy" data-path="{{ result.library_path }}">
+						{# MSG: Button that queues the library's copy of a song instead of downloading it again. #}
+						{% trans %}Queue it{% endtrans %}
+					</button>
+					{% else %}
 					{# MSG: Button on a YouTube search result that downloads the song (and queues it, unless turned off under Advanced). #}
 					<button class="button search_result_items_download">{% trans %}Download{% endtrans %}</button>
 					{% endif %}
