@@ -306,6 +306,7 @@ const updateScanPrompts = () => {
   const idle = !nowPlaying.now_playing && !nowPlaying.up_next;
   const showHero = qrShown && idle;
   const showInvite = qrShown && Boolean(nowPlaying.now_playing) && !nowPlaying.up_next;
+  $("body").toggleClass("scan-idle", showHero);
   showHero ? $("#scan-hero").fadeIn() : $("#scan-hero").fadeOut();
   showInvite ? $("#up-next-empty").fadeIn() : $("#up-next-empty").fadeOut();
   // The corner code would only repeat the big one.
@@ -842,6 +843,8 @@ const setupUIScaling = () => {
   if (!rawScale) return;
   uiScale = parseFloat(rawScale) || 1;
 
+  // The idle QR screen and the screensaver card are sized to the screen
+  // already, so they're left out: scaling them on top pushes them off the edges.
   const scaleTargets = [
     { selector: '#logo-container img.logo', origin: null },
     { selector: '#top-container', origin: 'top right' },
@@ -849,7 +852,6 @@ const setupUIScaling = () => {
     { selector: '#qr-code', origin: 'bottom left' },
     { selector: '#up-next', origin: 'bottom right' },
     { selector: '#up-next-empty', origin: 'bottom right' },
-    { selector: '#dvd', origin: null },
     { selector: '#your-score-text', origin: null },
     { selector: '#score-number-text', origin: null },
     { selector: '#score-review-text', origin: null },

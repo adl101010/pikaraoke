@@ -307,6 +307,16 @@
     align-items: center;
     gap: 4vh;
   }
+  /* Make room for the big code whatever the logo's shape (custom logos can be
+     square or tall), the screen's size, or the ?scale= setting: this layout is
+     already sized to the screen, so scaling the logo on top would crop it. */
+  body.scan-idle #logo-container img.logo {
+    width: auto;
+    height: 22vh;
+    max-width: 60vw;
+    object-fit: contain;
+    transform: none !important;
+  }
   .scan-hero-row {
     display: flex;
     align-items: center;
