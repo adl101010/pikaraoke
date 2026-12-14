@@ -39,9 +39,8 @@ body {
 }
 
 .dvd-qr {
-  background: white;
-  padding: 1.2vh;
   border-radius: 10px;
+  overflow: hidden;
 }
 
 .dvd-qr img {

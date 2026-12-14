@@ -312,7 +312,7 @@
      already sized to the screen, so scaling the logo on top would crop it. */
   body.scan-idle #logo-container img.logo {
     width: auto;
-    height: 28vh;
+    height: 32vh;
     max-width: 60vw;
     object-fit: contain;
     transform: none !important;
@@ -322,10 +322,10 @@
     align-items: center;
     gap: 3vh;
   }
+  /* The QR image carries its own white margin, which scanners need: no padding on top. */
   .scan-hero-qr {
-    background: white;
-    padding: 1.2vh;
     border-radius: 10px;
+    overflow: hidden;
   }
   .scan-hero-qr img {
     display: block;
