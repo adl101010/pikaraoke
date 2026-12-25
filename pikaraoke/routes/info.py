@@ -106,6 +106,7 @@ def info():
         preferred_language=preferred_language,
         itunes_countries=ITUNES_COUNTRIES,
         itunes_search_country=itunes_search_country,
+        preferred_karaoke_channels=k.preferences.get_or_default("preferred_karaoke_channels"),
         browse_results_per_page=k.browse_results_per_page,
         enable_title_tidy=k.enable_title_tidy,
         score_phrases={

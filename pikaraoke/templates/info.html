@@ -1021,6 +1021,14 @@
 					</label>
 					</div>
 
+					<div class="user-preference-container is-align-items-center">
+						<input id="pref-karaoke-channels" class="user-preference-input input" type="text" style="max-width: 320px" data-pref="preferred_karaoke_channels" data-start-value="{{ preferred_karaoke_channels }}" value="{{ preferred_karaoke_channels }}" />
+						<label class="label" for="pref-karaoke-channels">
+							{# MSG: Text box label for the YouTube channels whose videos are suggested first when adding a song. #}
+							{% trans %}YouTube channels to suggest first, separated by commas{% endtrans %}
+						</label>
+					</div>
+
 					<div class="user-preference-container">
 					<input id="pref-fair-queue" type="checkbox" class="user-preference-checkbox checkbox" data-pref="enable_fair_queue" {% if enable_fair_queue == True %}checked{% endif %}>
 					<label class="label" for="pref-fair-queue">{# MSG: Checkbox label which enable/disables fair queue (round-robin) mode #} {% trans %}Enable fair queue (round-robin mode ensures users take turns){% endtrans %}

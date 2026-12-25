@@ -37,7 +37,11 @@ DOWNLOAD_LOCK_STALE_SECONDS = 180
 DOWNLOAD_LOCK_POLL_SECONDS = 2
 
 # Kept on a pending download for the worker, but never shown to guests.
-_PRIVATE_REQUEST_FIELDS = ("ip_address", "device_id")
+_PRIVATE_REQUEST_FIELDS = ("ip_address", "device_id", "tracked")
+
+JUST_FINISHED_SECONDS = 30
+# How long whoever asked can still see how a finished download turned out.
+FINISHED_DOWNLOAD_SECONDS = 600
 
 # Failures worth trying again: YouTube hands out 403s and 429s when it doesn't
 # like the traffic pattern (a party queueing songs in bursts will provoke them),
@@ -107,6 +111,9 @@ class DownloadManager:
         self._worker: Greenlet | None = None
         self._is_downloading: bool = False  # Track if a download is currently in progress
         self._download_lock: str | None = None  # Lock file of the download in progress
+        # Every recent request, so the phone that asked can follow it to the end.
+        self._tracked_downloads: list[dict] = []
+        self._current: dict | None = None  # The tracked request being downloaded
 
     def start(self) -> None:
         """Start the download worker greenlet.
@@ -136,6 +143,44 @@ class DownloadManager:
             "errors": self.download_errors,
         }
 
+    def downloads_for(self, device_id: str) -> list[dict]:
+        """Recent downloads this device asked for, oldest first.
+
+        "just_finished" covers the moments a song takes to get from the queue
+        onto the stage, when it's in neither.
+
+        Each has a "state": waiting, downloading, queued (it's in the queue),
+        saved (downloaded only), refused (downloaded, but the queue wouldn't
+        take it, see "message") or failed.
+        """
+        oldest = time.time() - FINISHED_DOWNLOAD_SECONDS
+        self._tracked_downloads = [
+            d for d in self._tracked_downloads if not d["finished_at"] or d["finished_at"] > oldest
+        ]
+        if not device_id:
+            return []
+        return [
+            {
+                **{k: v for k, v in d.items() if k not in ("requested_by", "finished_at")},
+                "progress": (
+                    self.active_download["progress"]
+                    if d is self._current and self.active_download
+                    else 0
+                ),
+                "just_finished": bool(d["finished_at"])
+                and time.time() - d["finished_at"] < JUST_FINISHED_SECONDS,
+            }
+            for d in self._tracked_downloads
+            if d["requested_by"] == device_id
+        ]
+
+    def _settle(self, state: str, song_path: str | None = None, message: str = "") -> None:
+        """Record how the current download turned out, for whoever asked for it."""
+        if self._current:
+            self._current.update(
+                state=state, song_path=song_path, message=message, finished_at=time.time()
+            )
+
     def remove_error(self, error_id: str) -> bool:
         """Remove an error from the list by ID.
 
@@ -157,6 +202,7 @@ class DownloadManager:
         title: str | None = None,
         ip_address: str = "",
         device_id: str = "",
+        for_guest: bool = False,
     ) -> None:
         """Queue a video for download.
 
@@ -173,6 +219,9 @@ class DownloadManager:
                 belongs to whoever asked for it -- for "Skip mine", the
                 per-device queue limit and the your-turn card. Captured here
                 for the same reason as ip_address.
+            for_guest: Whether the host is adding this for someone else. The
+                song then isn't tied to the host's device, which still gets to
+                follow the download.
         """
         from flask_babel import _
 
@@ -199,6 +248,19 @@ class DownloadManager:
         if not self._is_downloading and self.download_queue.empty():
             self._events.emit("download_started")
 
+        tracked = {
+            "id": str(uuid.uuid4()),
+            "title": displayed_title,
+            "singer": user if for_guest else None,
+            "enqueue": enqueue,
+            "state": "waiting",
+            "message": "",
+            "song_path": None,
+            "requested_by": device_id,
+            "finished_at": None,
+        }
+        self._tracked_downloads.append(tracked)
+
         download_data = {
             "video_url": video_url,
             "enqueue": enqueue,
@@ -206,7 +268,8 @@ class DownloadManager:
             "title": title,
             "display_title": displayed_title,
             "ip_address": ip_address,
-            "device_id": device_id,
+            "device_id": "" if for_guest else device_id,
+            "tracked": tracked,
         }
 
         # Add to the download queue and shadow list
@@ -230,6 +293,8 @@ class DownloadManager:
                 self.pending_downloads.pop(0)
 
             self._is_downloading = True
+            self._current = download_request["tracked"]
+            self._current["state"] = "downloading"
 
             # Initialize active download state
             self.active_download = {
@@ -254,6 +319,9 @@ class DownloadManager:
             except Exception as e:
                 logging.error(f"Error processing download: {e}")
             finally:
+                if not self._current["finished_at"]:
+                    self._settle("failed")
+                self._current = None
                 self._is_downloading = False
                 self.active_download = None
                 self.download_queue.task_done()
@@ -460,6 +528,7 @@ class DownloadManager:
                 "notification", _("Error downloading song: ") + displayed_title, "danger"
             )
             logging.error(f"yt-dlp stderr: {output}")
+            self._settle("failed")
             self.download_errors.append(
                 {
                     "id": str(uuid.uuid4()),
@@ -479,12 +548,7 @@ class DownloadManager:
                     user, _("Downloaded song"), displayed_title, ip_address, device_id
                 )
 
-            if enqueue:
-                # MSG: Message shown after the download is completed and queued
-                self._events.emit(
-                    "notification", _("Downloaded and queued: %s") % displayed_title, "success"
-                )
-            else:
+            if not enqueue:
                 # MSG: Message shown after the download is completed but not queued
                 self._events.emit("notification", _("Downloaded: %s") % displayed_title, "success")
 
@@ -503,12 +567,26 @@ class DownloadManager:
                     f"Could not find downloaded song in {self._download_path} matching ID: {video_id}"
                 )
 
-            if enqueue:
+            if not enqueue:
+                self._settle("saved", song_path)
+            else:
                 if song_path:
-                    self._queue_manager.enqueue(
+                    added, message = self._queue_manager.enqueue(
                         song_path, user, log_action=False, device_id=device_id
                     )
+                    if added:
+                        self._settle("queued", song_path)
+                        # MSG: Message shown after the download is completed and queued
+                        self._events.emit(
+                            "notification",
+                            _("Downloaded and queued: %s") % displayed_title,
+                            "success",
+                        )
+                    else:
+                        self._settle("refused", song_path, message)
+                        self._events.emit("notification", message, "danger")
                 else:
+                    self._settle("failed")
                     # MSG: Message shown after the download is completed but the adding to queue fails
                     self._events.emit(
                         "notification", _("Error queueing song: ") + displayed_title, "danger"

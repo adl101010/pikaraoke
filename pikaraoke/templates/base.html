@@ -92,7 +92,27 @@
       // {# MSG: Rough wait until the guest sings, when some song lengths aren't known yet. MINUTES is replaced with a number. #}
       queuedWaitAtLeast: {{ _("at least MINUTES min") | tojson }},
       // {# MSG: Link in the "Song added to the queue" message that opens the queue page. #}
-      seeTheQueue: {{ _("See the queue") | tojson }}
+      seeTheQueue: {{ _("See the queue") | tojson }},
+      // {# MSG: After the host adds a song for someone else and it's the very next one. SINGER_NAME is replaced with their name. #}
+      queuedNextFor: {{ _("SINGER_NAME is up next") | tojson }},
+      // {# MSG: After the host adds a song for someone else. SONG_COUNT is replaced with e.g. "3 songs", SINGER_NAME with their name. #}
+      queuedAheadFor: {{ _("SONG_COUNT before SINGER_NAME") | tojson }},
+      // {# MSG: Card shown while a YouTube song downloads. SONG_TITLE is replaced with the song's name. #}
+      downloadWorking: {{ _("Getting SONG_TITLE ready") | tojson }},
+      // {# MSG: Under the "Getting ... ready" card, so the guest knows nothing else is needed. #}
+      downloadWorkingHint: {{ _("This takes a minute. It joins the queue by itself.") | tojson }},
+      // {# MSG: Under the "Getting ... ready" card when the song will be downloaded but not queued. #}
+      downloadSaveHint: {{ _("This takes a minute.") | tojson }},
+      // {# MSG: Card shown when a downloaded song has joined the queue. SONG_TITLE is replaced with the song's name. #}
+      downloadQueued: {{ _("SONG_TITLE is in the queue") | tojson }},
+      // {# MSG: Card shown when a song has downloaded but wasn't meant to be queued. SONG_TITLE is replaced with the song's name. #}
+      downloadSaved: {{ _("SONG_TITLE is in the library") | tojson }},
+      // {# MSG: Card shown when a song couldn't be downloaded. SONG_TITLE is replaced with the song's name. #}
+      downloadFailed: {{ _("SONG_TITLE couldn't be downloaded") | tojson }},
+      // {# MSG: Under the "couldn't be downloaded" card. #}
+      downloadFailedHint: {{ _("Try another version of the song.") | tojson }},
+      // {# MSG: Label of the button that hides a download card. #}
+      dismiss: {{ _("Dismiss") | tojson }}
     };
 
     function generateRandomString(length) {
@@ -286,28 +306,101 @@
       setTimeout(function () {$("#notification-alt").removeClass(categoryClass)}, timeout + 750)
     }
 
+    // Where a song landed in line, in words. "singer" is set when the host added
+    // it for someone else. Names go in through functions, since replace() gives
+    // "$&" and friends in a plain string a meaning.
+    function placeInLineText(place, singer) {
+      var t = window.translations;
+      if (singer) {
+        return (place.songs_ahead > 0 ? t.queuedAheadFor : t.queuedNextFor)
+          .replace("SONG_COUNT", formatSongCount(place.songs_ahead))
+          .replace("SINGER_NAME", function () { return singer; });
+      }
+      if (!place.songs_ahead) return t.queuedNext;
+      var minutes = String(Math.max(1, Math.round(place.wait_seconds / 60)));
+      var wait = (place.wait_is_minimum ? t.queuedWaitAtLeast : t.queuedWaitAbout).replace("MINUTES", minutes);
+      return (place.wait_seconds > 0 ? t.queuedAhead.replace("WAIT_TIME", wait) : t.queuedAheadNoTime)
+        .replace("SONG_COUNT", formatSongCount(place.songs_ahead));
+    }
+
     // The enqueue routes' reply, as a notification. A successful one also says
     // where the song landed in line, so a new guest knows when they're up.
     function notifyQueued(obj) {
-      var place = obj.place;
-      if (!obj.success[0] || !place) {
+      if (!obj.success[0] || !obj.place) {
         showNotification(obj.success[1], obj.success[0] ? "is-success" : "is-danger");
         return;
       }
       var t = window.translations;
-      var line = t.queuedNext;
-      if (place.songs_ahead > 0) {
-        var minutes = String(Math.max(1, Math.round(place.wait_seconds / 60)));
-        var wait = (place.wait_is_minimum ? t.queuedWaitAtLeast : t.queuedWaitAbout).replace("MINUTES", minutes);
-        line = (place.wait_seconds > 0 ? t.queuedAhead.replace("WAIT_TIME", wait) : t.queuedAheadNoTime)
-          .replace("SONG_COUNT", formatSongCount(place.songs_ahead));
-      }
+      var line = placeInLineText(obj.place, obj.singer);
       showNotification(obj.success[1], "is-success", 7000);
       $("#notification-alt .flash").html(
         escapeHtml(obj.success[1]) +
         '<div class="queued-line">' + escapeHtml(line) + "</div>" +
         '<a class="queued-link" href="' + window.pikaraokeConfig.basePath + '/queue">' + escapeHtml(t.seeTheQueue) + "</a>"
       );
+    }
+
+    // Cards following the songs this phone asked for, from download to queue.
+    // They sit outside the part of the page that navigation swaps, so walking
+    // off to another page doesn't lose them.
+    var DOWNLOAD_POLL_MS = 2000;
+    var DOWNLOAD_DONE_MS = 15000;
+
+    function downloadCard(download) {
+      var t = window.translations;
+      var kinds = {
+        queued: [t.downloadQueued, download.place ? placeInLineText(download.place, download.singer) : ""],
+        saved: [t.downloadSaved, ""],
+        refused: [t.downloadSaved, download.message],
+        failed: [t.downloadFailed, t.downloadFailedHint],
+      };
+      if (download.on_stage && !download.singer) kinds.queued[1] = t.yourTurnOn;
+      var working = !kinds[download.state];
+      var text = kinds[download.state] ||
+        [t.downloadWorking, download.enqueue ? t.downloadWorkingHint : t.downloadSaveHint];
+      var $card = $("<div>").addClass("my-download is-" + download.state).attr("data-id", download.id);
+      $("<div>").addClass("my-download-title")
+        .text(text[0].replace("SONG_TITLE", function () { return download.title; })).appendTo($card);
+      if (working) {
+        // With no figure yet, a bar with no value shows movement, not a stuck zero.
+        var $bar = $("<progress>").addClass("progress is-small is-success").attr("max", 100);
+        if (download.progress > 0) $bar.attr("value", download.progress);
+        $bar.appendTo($card);
+      } else {
+        $("<button>").addClass("delete").attr({ type: "button", "aria-label": t.dismiss }).appendTo($card);
+      }
+      if (text[1]) $("<div>").addClass("my-download-hint").text(text[1]).appendTo($card);
+      return $card;
+    }
+
+    function followDownloads() {
+      clearTimeout(window.followDownloadsTimer);
+      $.getJSON(window.pikaraokeConfig.basePath + "/queue/downloads/mine").done(function (downloads) {
+        // Good news clears itself; anything else waits to be dismissed.
+        var seen = JSON.parse(sessionStorage.getItem("seenDownloads") || "{}");
+        var now = Date.now();
+        var shown = downloads.filter(function (d) {
+          if (d.state !== "queued" && d.state !== "saved") return !seen[d.id];
+          seen[d.id] = seen[d.id] || now + DOWNLOAD_DONE_MS;
+          return seen[d.id] > now;
+        });
+        sessionStorage.setItem("seenDownloads", JSON.stringify(seen));
+        $("#my-downloads").empty().append(shown.map(downloadCard));
+        var unsettled = shown.some(function (d) { return d.state !== "failed" && d.state !== "refused"; });
+        if (unsettled) window.followDownloadsTimer = setTimeout(followDownloads, DOWNLOAD_POLL_MS);
+      }).fail(function () {
+        // Only a phone already following something needs to keep trying.
+        if ($("#my-downloads").children().length) {
+          window.followDownloadsTimer = setTimeout(followDownloads, DOWNLOAD_POLL_MS * 5);
+        }
+      });
+    }
+
+    function dismissDownload(id) {
+      var seen = JSON.parse(sessionStorage.getItem("seenDownloads") || "{}");
+      seen[id] = 1;
+      sessionStorage.setItem("seenDownloads", JSON.stringify(seen));
+      $('#my-downloads [data-id="' + id + '"]').remove();
     }
 
     // First visit from this device: a welcome card that explains how the night
@@ -320,8 +413,6 @@
         e.preventDefault();
         var name = $("#welcome-name").val().trim() || `Anon-${generateRandomString(4)}`;
         Cookies.set("user", name, { expires: 3650, path: window.pikaraokeConfig.cookiePath });
-        // Pages read the name when they load, so hand it to the one already showing.
-        $(".song_added_by").val(name);
         showCurrentUser(name);
         $("#welcome-modal").removeClass("is-active");
       });
@@ -343,6 +434,10 @@
       // Ask for a name on first visit to any page, not just Search/Browse,
       // so actions aren't attributed to an anonymous/unknown user.
       welcomeNewGuest();
+      followDownloads();
+      $("#my-downloads").off("click").on("click", ".delete", function () {
+        dismissDownload($(this).closest(".my-download").data("id"));
+      });
       {% endif %}
 
       $("#notification-close").click(function () {
@@ -412,6 +507,39 @@
   }
   .welcome-steps li {
     margin-bottom: 0.5em;
+  }
+  #my-downloads {
+    position: sticky;
+    top: 5px;
+    z-index: 19;
+  }
+  .my-download {
+    position: relative;
+    margin-top: 5px;
+    padding: 12px 40px 12px 14px;
+    border: 2px solid var(--dark-border-light);
+    border-radius: 6px;
+    background-color: var(--dark-bg-tertiary);
+    color: var(--dark-text-primary);
+  }
+  .my-download.is-queued {
+    border-color: #48c78e;
+  }
+  .my-download.is-failed,
+  .my-download.is-refused {
+    border-color: #f14668;
+  }
+  .my-download-title {
+    font-weight: bold;
+    overflow-wrap: anywhere;
+  }
+  .my-download .progress {
+    margin: 8px 0;
+  }
+  .my-download .delete {
+    position: absolute;
+    top: 12px;
+    right: 12px;
   }
   .queued-line {
     margin-top: 4px;
@@ -554,6 +682,8 @@
       <button id="notification-close" class="delete"></button>
       <div class="flash"></div>
     </div>
+
+    <div id="my-downloads" aria-live="polite"></div>
 
     <div class="box" style="margin-top: 5px;">
       <header class="title">

@@ -1,12 +1,10 @@
 """Tests for the library autocomplete endpoint.
 
-This is the dropdown a guest sees while typing, and the only place the local
+This is the list a guest sees while typing, and the only place the local
 library surfaces during a search -- so a miss here sends them to YouTube to
 download something we already have.
 """
 
-import re
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -87,11 +85,15 @@ class TestAutocompleteFindsSongs:
         paths = [item["path"] for item in _ask(client, query)]
         assert any("AC-DC" in path for path in paths)
 
-    def test_returns_the_shape_the_dropdown_expects(self, client):
+    def test_returns_the_shape_the_page_expects(self, client):
         results = _ask(client, "dancing queen")
         assert len(results) == 1
-        assert set(results[0]) == {"path", "fileName", "type"}
-        assert results[0]["type"] == "autocomplete"
+        assert set(results[0]) == {"path", "fileName", "is_guess"}
+        assert results[0]["is_guess"] is False
+
+    def test_marks_misspelled_matches_as_guesses(self, client):
+        results = _ask(client, "dancing quen")
+        assert [r["is_guess"] for r in results] == [True]
 
     def test_finds_a_manually_added_song_with_no_id(self, client):
         paths = [item["path"] for item in _ask(client, "ripped from cd")]
@@ -148,30 +150,3 @@ class TestQueriesSurviveTheUrl:
         endpoint answers.
         """
         assert isinstance(_ask(client, query), list)
-
-
-class TestTemplateKeepsTheServerAsTheMatcher:
-    """Guards the client half of punctuation-insensitive search.
-
-    Selectize scores options against the raw label, so it rated
-    "dont stop believin" against "Don't Stop Believin'" as zero and hid the
-    result the server had just found. Removing any of these three lines makes
-    the server-side normalization invisible to guests, with no test failing
-    anywhere else and nothing in the log to show for it.
-    """
-
-    @pytest.fixture
-    def search_template(self):
-        path = Path(__file__).resolve().parents[2] / "pikaraoke" / "templates" / "search.html"
-        return path.read_text(encoding="utf-8")
-
-    def test_a_custom_score_disables_client_side_filtering(self, search_template):
-        assert re.search(r"score:\s*function", search_template)
-
-    def test_the_query_is_url_encoded(self, search_template):
-        """An unencoded "&" ends the query string and truncates the search."""
-        assert re.search(r"autocomplete[^\n]*encodeURIComponent\(query\)", search_template)
-
-    def test_stale_options_are_cleared_before_each_load(self, search_template):
-        """With filtering off, old results would otherwise linger in the list."""
-        assert "clearOptions()" in search_template

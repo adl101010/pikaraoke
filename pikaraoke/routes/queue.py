@@ -46,6 +46,10 @@ class EnqueueForm(Schema):
     song_added_by = fields.String(
         load_default="", metadata={"description": "Name of the user adding the song"}
     )
+    for_guest = fields.Boolean(
+        load_default=False,
+        metadata={"description": "Whether an admin is adding this on behalf of someone else"},
+    )
 
 
 class QueueEditQuery(Schema):
@@ -196,7 +200,7 @@ def queue_edit(query):
     return redirect(url_for("queue.queue"))
 
 
-def _do_enqueue(song: str, user: str) -> str:
+def _do_enqueue(song: str, user: str, for_guest: bool = False) -> str:
     k = get_karaoke_instance()
     song_title = k.song_manager.display_name_from_path(song)
     if is_action_blocked(k, user):
@@ -206,17 +210,23 @@ def _do_enqueue(song: str, user: str) -> str:
             {"song": song_title, "success": [False, _("Song could not be added to the queue")]}
         )
     device_id = get_device_id()
-    rc = k.queue_manager.enqueue(song, user, device_id=device_id)
+    # A song the host adds for someone else isn't the host's own: left without a
+    # device, it counts toward that singer's limit and turn, by name.
+    for_guest = for_guest and is_admin()
+    rc = k.queue_manager.enqueue(song, user, device_id="" if for_guest else device_id)
     broadcast_event("queue_update")
     response: dict = {"song": song_title, "success": rc}
     if rc[0]:
-        k.db.record_device(device_id, user)
+        if for_guest:
+            response["singer"] = user
+        else:
+            k.db.record_device(device_id, user)
         k.audit_log.record(user, _("Queued song"), song_title, get_client_ip(), device_id)
-        response["place"] = _place_in_line(k, song)
+        response["place"] = place_in_line(k, song)
     return json.dumps(response)
 
 
-def _place_in_line(k, song: str) -> dict:
+def place_in_line(k, song: str) -> dict:
     """How many songs come before a just-queued one, and roughly how long they take.
 
     Lets a new guest know when they're up the moment they queue. The fair queue
@@ -251,7 +261,7 @@ def enqueue(query):
 @queue_bp.arguments(EnqueueForm, location="form")
 def enqueue_form(form):
     """Add a song to the queue (used by the search page)."""
-    return _do_enqueue(form["song_to_add"], form["song_added_by"])
+    return _do_enqueue(form["song_to_add"], form["song_added_by"], form["for_guest"])
 
 
 @queue_bp.route("/queue/downloads")
@@ -259,6 +269,25 @@ def get_current_downloads():
     """Get the status of current and pending downloads."""
     k = get_karaoke_instance()
     return json.dumps(k.download_manager.get_downloads_status())
+
+
+@queue_bp.route("/queue/downloads/mine")
+def get_my_downloads():
+    """Downloads this device asked for, and where the finished ones are in line."""
+    k = get_karaoke_instance()
+    downloads = []
+    for download in k.download_manager.downloads_for(get_device_id()):
+        song = download.pop("song_path")
+        if download["state"] == "queued":
+            if k.queue_manager.is_song_in_queue(song):
+                download["place"] = place_in_line(k, song)
+            elif download["just_finished"]:
+                # With nothing ahead of it, it goes straight on.
+                download["on_stage"] = song == k.playback_controller.now_playing_filename
+            else:
+                continue  # Sung already, or taken back out.
+        downloads.append(download)
+    return json.dumps(downloads)
 
 
 @queue_bp.route("/queue/downloads/errors/<error_id>", methods=["DELETE"])

@@ -358,6 +358,12 @@ hr {
 	color: var(--dark-text-primary);
 }
 
+/* Text boxes are white in both themes, and Bulma tints placeholders from the
+   (light) text color, which left them invisible. */
+.input::placeholder {
+	color: #767676;
+}
+
 .input:hover,
 .textarea:hover,
 .select select:hover {

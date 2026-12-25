@@ -49,6 +49,8 @@ class PreferenceManager:
         "enable_title_tidy": False,
         "metadata_provider": "itunes",
         "itunes_search_country": "US",
+        # Comma-separated YouTube channels whose uploads are suggested first.
+        "preferred_karaoke_channels": "Sing King, KaraFun, Party Tyme, Stingray Karaoke, Zoom Karaoke",
         "theme": "dark",
         # "stable" or "nightly". Stable trails YouTube's changes by weeks, so
         # nightly is the escape hatch when downloads start failing.

@@ -288,6 +288,7 @@ def test_preference_manager_defaults_exist():
         "enable_title_tidy",
         "metadata_provider",
         "itunes_search_country",
+        "preferred_karaoke_channels",
         "theme",
         "ytdl_update_channel",
         "master_splash_device",

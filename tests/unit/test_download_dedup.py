@@ -121,6 +121,8 @@ def _karaoke(existing_path=None, on_disk=None):
     k.download_path = "/songs"
     k.song_manager.songs.find_by_id.return_value = on_disk
     k.song_manager.display_name_from_path.return_value = "Bohemian Rhapsody"
+    k.queue_manager.queue = []
+    k.get_now_playing.return_value = {"now_playing": None}
     k.queue_manager.enqueue.return_value = [True, "Song added to the queue: Bohemian Rhapsody"]
     return k
 
@@ -172,7 +174,10 @@ class TestDownloadSkipsWhatWeAlreadyHave:
         response = _post(client, queue=True)
 
         body = response.get_json()
-        assert body == {"status": "already_downloaded", "queued": True}
+        assert body["status"] == "already_downloaded"
+        assert body["queued"] is True
+        assert body["success"][0] is True
+        assert body["place"]["songs_ahead"] == 0
         k.queue_manager.enqueue.assert_called_once()
         assert k.queue_manager.enqueue.call_args[0][0] == "/songs/Bohemian---dQw4w9WgXcQ.mp4"
 
@@ -214,7 +219,11 @@ class TestDownloadSkipsWhatWeAlreadyHave:
 
         response = _post(client, queue=True)
 
-        assert response.get_json() == {"status": "already_downloaded", "queued": False}
+        assert response.get_json() == {
+            "status": "already_downloaded",
+            "queued": False,
+            "success": [False, "You reached the limit"],
+        }
         k.events.emit.assert_called_once()
         assert k.events.emit.call_args[0][1] == "You reached the limit"
 
@@ -243,7 +252,7 @@ class TestDownloadSkipsWhatWeAlreadyHave:
 
         response = _post(client, queue=True)
 
-        assert response.get_json() == {"status": "already_downloaded", "queued": True}
+        assert response.get_json()["queued"] is True
         k.download_manager.queue_download.assert_not_called()
         k.song_manager.songs.find_by_id.assert_called_once_with("/songs", REAL_ID)
         # Into the library now, so search and browse have it too.

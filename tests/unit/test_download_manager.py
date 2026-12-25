@@ -1,5 +1,6 @@
 """Unit tests for download_manager module."""
 
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -37,8 +38,10 @@ def song_manager():
 
 @pytest.fixture
 def queue_manager():
-    """Create a mock QueueManager."""
-    return MagicMock()
+    """Create a mock QueueManager that accepts every song."""
+    mock = MagicMock()
+    mock.enqueue.return_value = [True, "Added"]
+    return mock
 
 
 @pytest.fixture
@@ -592,3 +595,80 @@ class TestDownloadRetry:
 
         manager._run_download.assert_called_once()
         mock_sleep.assert_not_called()
+
+
+class TestFollowingADownload:
+    """The phone that asked for a song can see how it turned out."""
+
+    URL = "https://youtube.com/watch?v=dQw4w9WgXcQ"
+    PATH = "/songs/Song---dQw4w9WgXcQ.mp4"
+
+    def _work_off(self, manager):
+        """Run the worker over what's queued, then stop it."""
+
+        class StopWorker(BaseException):
+            pass
+
+        requests = [manager.download_queue.get_nowait() for _ in manager.pending_downloads]
+        manager.download_queue.get = MagicMock(side_effect=[*requests, StopWorker()])
+        with (
+            patch("flask_babel._", side_effect=lambda x: x),
+            patch.object(manager, "_claim_download", return_value=None),
+            pytest.raises(StopWorker),
+        ):
+            manager._process_queue()
+
+    def _request(self, manager, **kwargs):
+        with patch("flask_babel._", side_effect=lambda x: x):
+            manager.queue_download(
+                self.URL, **{"enqueue": True, "user": "Liv", "device_id": "phone-a", **kwargs}
+            )
+
+    def test_only_the_phone_that_asked_sees_it(self, download_manager):
+        self._request(download_manager)
+        (mine,) = download_manager.downloads_for("phone-a")
+        assert mine["state"] == "waiting"
+        assert "requested_by" not in mine
+        assert download_manager.downloads_for("phone-b") == []
+        assert download_manager.downloads_for("") == []
+
+    def test_ends_up_queued(self, download_manager, song_manager):
+        song_manager.songs.find_by_id.return_value = self.PATH
+        self._request(download_manager)
+        self._work_off(download_manager)
+        (mine,) = download_manager.downloads_for("phone-a")
+        assert (mine["state"], mine["song_path"]) == ("queued", self.PATH)
+
+    def test_says_when_the_queue_would_not_take_it(
+        self, download_manager, song_manager, queue_manager, events
+    ):
+        said = []
+        events.on("notification", lambda message, *_args: said.append(message))
+        song_manager.songs.find_by_id.return_value = self.PATH
+        queue_manager.enqueue.return_value = [False, "You reached the limit"]
+        self._request(download_manager)
+        self._work_off(download_manager)
+        (mine,) = download_manager.downloads_for("phone-a")
+        assert (mine["state"], mine["message"]) == ("refused", "You reached the limit")
+        assert not any("queued:" in message for message in said)
+
+    def test_a_crash_counts_as_failed(self, download_manager):
+        self._request(download_manager)
+        download_manager._execute_download = MagicMock(side_effect=OSError("disk full"))
+        self._work_off(download_manager)
+        assert download_manager.downloads_for("phone-a")[0]["state"] == "failed"
+
+    def test_a_song_added_for_someone_else(self, download_manager, song_manager, queue_manager):
+        """The host follows the download, but the song isn't the host's own."""
+        song_manager.songs.find_by_id.return_value = self.PATH
+        self._request(download_manager, user="Grandma", for_guest=True)
+        self._work_off(download_manager)
+        assert queue_manager.enqueue.call_args.kwargs["device_id"] == ""
+        assert download_manager.downloads_for("phone-a")[0]["singer"] == "Grandma"
+
+    def test_old_outcomes_are_forgotten(self, download_manager, song_manager):
+        song_manager.songs.find_by_id.return_value = self.PATH
+        self._request(download_manager)
+        self._work_off(download_manager)
+        with patch("pikaraoke.lib.download_manager.time.time", return_value=time.time() + 3600):
+            assert download_manager.downloads_for("phone-a") == []

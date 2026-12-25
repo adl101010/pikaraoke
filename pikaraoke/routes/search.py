@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import subprocess
 
 import flask_babel
 from flask import current_app, jsonify, render_template, request, url_for
@@ -15,21 +17,33 @@ from pikaraoke.lib.current_app import (
     get_device_id,
     get_karaoke_instance,
     get_site_name,
+    is_admin,
 )
-from pikaraoke.lib.metadata_parser import search_matches, searchable_song_text
+from pikaraoke.lib.song_search import find_library_songs, rank_youtube_results
 from pikaraoke.lib.youtube_dl import (
     get_search_results,
     get_stream_url,
     get_youtube_id_from_url,
 )
+from pikaraoke.routes.queue import place_in_line
 
 _ = flask_babel.gettext
 
 search_bp = Blueprint("search", __name__)
 
+POPULAR_SONG_COUNT = 15
+
 
 class AutocompleteQuery(Schema):
     q = fields.String(required=True, metadata={"description": "Search query for autocomplete"})
+
+
+class YoutubeSearchQuery(Schema):
+    q = fields.String(required=True, metadata={"description": "Song or artist to search for"})
+    non_karaoke = fields.Boolean(
+        load_default=False,
+        metadata={"description": "Whether to include versions that aren't karaoke"},
+    )
 
 
 class PreviewQuery(Schema):
@@ -47,30 +61,58 @@ class DownloadBody(Schema):
     queue = fields.Boolean(
         load_default=False, metadata={"description": "Whether to queue the song after download"}
     )
+    for_guest = fields.Boolean(
+        load_default=False,
+        metadata={"description": "Whether an admin is adding this on behalf of someone else"},
+    )
 
 
 @search_bp.route("/search", methods=["GET"])
 def search():
-    """YouTube search page."""
+    """The "Add a song" page. Its results are fetched as the guest types."""
     k = get_karaoke_instance()
-    site_name = get_site_name()
-    search_string = request.args.get("search_string")
-    if search_string:
-        non_karaoke = request.args.get("non_karaoke") == "true"
-        if non_karaoke:
-            search_results = get_search_results(search_string)
-        else:
-            search_results = get_search_results(search_string + " karaoke")
-    else:
-        search_string = None
-        search_results = None
     return render_template(
         "search.html",
-        site_title=site_name,
+        site_title=get_site_name(),
         title="Search",
-        songs=k.song_manager.songs,
-        search_results=_with_library_copies(k, search_results) if search_results else None,
-        search_string=search_string,
+        admin=is_admin(),
+        popular_songs=_popular_songs(k),
+        search_string=request.args.get("search_string", ""),
+    )
+
+
+def _popular_songs(k) -> list[dict]:
+    """The most-sung songs still in the library, for guests who'd rather not type."""
+    # Asked for more than are shown, since a played song may since be deleted.
+    top = k.db.get_top_songs(POPULAR_SONG_COUNT * 2)
+    paths = [song["file_path"] for song in top if song["file_path"] in k.song_manager.songs]
+    return [_library_entry(k, path) for path in paths[:POPULAR_SONG_COUNT]]
+
+
+def _library_entry(k, path: str) -> dict:
+    return {"path": path, "fileName": k.song_manager.display_name_from_path(path)}
+
+
+@search_bp.route("/search/youtube")
+@search_bp.arguments(YoutubeSearchQuery, location="query")
+def search_youtube(query):
+    """YouTube matches, best first, apart from those the library already has."""
+    k = get_karaoke_instance()
+    q = query["q"].strip()
+    try:
+        found = get_search_results(q if query["non_karaoke"] else f"{q} karaoke")
+    except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+        logging.error(f"YouTube search failed: {e}")
+        return jsonify({"error": "YouTube search failed"}), 502
+
+    channels = k.preferences.get_or_default("preferred_karaoke_channels")
+    results = _with_library_copies(k, rank_youtube_results(q, found, channels))
+    library_paths = dict.fromkeys(r["library_path"] for r in results if r["library_path"])
+    return jsonify(
+        {
+            "library": [_library_entry(k, path) for path in library_paths],
+            "results": [r for r in results if not r["same_video"]],
+        }
     )
 
 
@@ -93,6 +135,7 @@ def _with_library_copies(k, search_results: list[list[str]]) -> list[dict]:
             "channel": channel,
             "duration": duration,
             "library_path": None,
+            "same_video": False,
         }
         if copy:
             path, same_video = copy
@@ -108,17 +151,8 @@ def _with_library_copies(k, search_results: list[list[str]]) -> list[dict]:
 def autocomplete(query):
     """Search available songs for autocomplete."""
     k = get_karaoke_instance()
-    q = query["q"]
-    result = []
-    for each in k.song_manager.songs:
-        if search_matches(q, searchable_song_text(each)):
-            result.append(
-                {
-                    "path": each,
-                    "fileName": k.song_manager.display_name_from_path(each),
-                    "type": "autocomplete",
-                }
-            )
+    songs, is_guess = find_library_songs(query["q"], list(k.song_manager.songs))
+    result = [{**_library_entry(k, song), "is_guess": is_guess} for song in songs]
     response = current_app.response_class(response=json.dumps(result), mimetype="application/json")
     return response
 
@@ -141,15 +175,22 @@ def download(form):
     song = form["song_url"]
     user = form["song_added_by"]
     title = form["song_title"]
-    queue = form.get("queue", False)
+    queue = form["queue"]
+    for_guest = form["for_guest"] and is_admin()
 
     existing = _library_copy_of(k, song)
     if existing is not None:
-        return _use_existing_copy(k, existing, user, queue)
+        return _use_existing_copy(k, existing, user, queue, for_guest)
 
     # Queue the download (processed serially by the download worker)
     k.download_manager.queue_download(
-        song, queue, user, title, ip_address=get_client_ip(), device_id=get_device_id()
+        song,
+        queue,
+        user,
+        title,
+        ip_address=get_client_ip(),
+        device_id=get_device_id(),
+        for_guest=for_guest,
     )
 
     return jsonify({"status": "ok"})
@@ -178,7 +219,7 @@ def _library_copy_of(k, song_url: str) -> str | None:
     return on_disk
 
 
-def _use_existing_copy(k, song_path: str, user: str, queue: bool):
+def _use_existing_copy(k, song_path: str, user: str, queue: bool, for_guest: bool):
     """Queue (or just report) a song the library already holds."""
     title = k.song_manager.display_name_from_path(song_path, True)
     if not queue:
@@ -192,7 +233,14 @@ def _use_existing_copy(k, song_path: str, user: str, queue: bool):
 
     # enqueue() raises its own notification, including when it refuses --
     # a full queue or a song already waiting both need saying out loud.
-    added, message = k.queue_manager.enqueue(song_path, user, device_id=get_device_id())
+    added, message = k.queue_manager.enqueue(
+        song_path, user, device_id="" if for_guest else get_device_id()
+    )
+    response = {"status": "already_downloaded", "queued": bool(added), "success": [added, message]}
     if not added:
         k.events.emit("notification", message, "danger")
-    return jsonify({"status": "already_downloaded", "queued": bool(added)})
+    else:
+        response["place"] = place_in_line(k, song_path)
+        if for_guest:
+            response["singer"] = user
+    return jsonify(response)

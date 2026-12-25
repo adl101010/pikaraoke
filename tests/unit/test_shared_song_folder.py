@@ -80,7 +80,7 @@ def manager(tmp_path):
         events=EventSystem(),
         preferences=PreferenceManager(),
         song_manager=song_manager,
-        queue_manager=MagicMock(),
+        queue_manager=MagicMock(enqueue=MagicMock(return_value=[True, "Added"])),
         download_path=str(tmp_path),
     )
 
@@ -175,7 +175,7 @@ class TestDownloadLock:
             events=EventSystem(),
             preferences=PreferenceManager(),
             song_manager=MagicMock(songs=SongList()),
-            queue_manager=MagicMock(),
+            queue_manager=MagicMock(enqueue=MagicMock(return_value=[True, "Added"])),
             download_path=str(tmp_path / "not-there"),
         )
         missing._run_download = MagicMock(return_value=(1, "ERROR: can't write"))
