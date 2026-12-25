@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 
 import flask_babel
 from flask import current_app, jsonify, render_template, request, url_for
@@ -21,6 +20,7 @@ from pikaraoke.lib.current_app import (
 )
 from pikaraoke.lib.song_search import find_library_songs, rank_youtube_results
 from pikaraoke.lib.youtube_dl import (
+    YoutubeSearchError,
     get_search_results,
     get_stream_url,
     get_youtube_id_from_url,
@@ -101,7 +101,7 @@ def search_youtube(query):
     q = query["q"].strip()
     try:
         found = get_search_results(q if query["non_karaoke"] else f"{q} karaoke")
-    except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+    except YoutubeSearchError as e:
         logging.error(f"YouTube search failed: {e}")
         return jsonify({"error": "YouTube search failed"}), 502
 

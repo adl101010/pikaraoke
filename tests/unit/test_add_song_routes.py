@@ -1,12 +1,12 @@
 """Tests for the "Add a song" page's YouTube search, and the host adding for others."""
 
 import json
-import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask
 
+from pikaraoke.lib.youtube_dl import YoutubeSearchError
 from pikaraoke.routes.queue import queue_bp
 from pikaraoke.routes.search import _popular_songs, search_bp
 
@@ -67,7 +67,7 @@ class TestYoutubeSearch:
 
     @patch("pikaraoke.routes.search.get_search_results")
     def test_says_so_when_youtube_fails(self, get_results, client, k):
-        get_results.side_effect = subprocess.CalledProcessError(1, "yt-dlp")
+        get_results.side_effect = YoutubeSearchError("blocked")
         assert client.get("/search/youtube?q=creep").status_code == 502
 
 

@@ -7,6 +7,9 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
+import time
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from pikaraoke.lib.get_platform import get_installed_js_runtime
@@ -15,6 +18,19 @@ yt_dlp_cmd = [sys.executable, "-m", "yt_dlp"]
 
 # YouTube video IDs are always exactly 11 characters
 YOUTUBE_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
+
+NUM_SEARCH_RESULTS = 10
+SEARCH_TIMEOUT_SECONDS = 10
+MAX_SEARCHES_AT_ONCE = 3
+SEARCH_MEMORY_SECONDS = 600
+
+# Search -> (when to forget it, results)
+_recent_searches: dict[str, tuple[float, list[list[str]]]] = {}
+# yt_dlp.YoutubeDL instances waiting for their next search
+_idle_searchers: list[Any] = []
+_search_slots = threading.BoundedSemaphore(MAX_SEARCHES_AT_ONCE)
+# Set once yt-dlp is upgraded: a running process can't swap its loaded copy.
+_loaded_copy_outdated = False
 
 
 def _js_runtime_args() -> list[str]:
@@ -101,6 +117,7 @@ def upgrade_youtubedl(channel: str = "stable") -> str:
     Returns:
         The new version string after upgrade.
     """
+    global _loaded_copy_outdated  # pylint: disable=global-statement
     nightly = channel == "nightly"
     # Standalone builds can switch channels themselves; pip installs answer
     # both of these by telling us to use pip, which is handled below.
@@ -145,6 +162,8 @@ def upgrade_youtubedl(channel: str = "stable") -> str:
             logging.info(f"yt-dlp is outdated! Attempting upgrade via {pip_cmd}...")
             subprocess.check_output(pip_cmd, stderr=subprocess.STDOUT)
             upgrade_success = True
+            # Not loaded yet, it will load as the new version.
+            _loaded_copy_outdated = "yt_dlp" in sys.modules
         except (subprocess.CalledProcessError, FileNotFoundError) as e:
             logging.error(f"Failed to upgrade yt-dlp using pip: {e}")
 
@@ -200,8 +219,15 @@ def build_ytdl_download_command(
     return cmd
 
 
+class YoutubeSearchError(Exception):
+    """YouTube couldn't be searched."""
+
+
 def get_search_results(query: str) -> list[list[str]]:
     """Search YouTube for videos matching the query.
+
+    Repeats within a few minutes are answered from memory: guests retype, and
+    at a party several look up the same song.
 
     Args:
         query: Search query string.
@@ -209,9 +235,18 @@ def get_search_results(query: str) -> list[list[str]]:
     Returns:
         List of [title, url, video_id, channel, duration] for each result.
         Duration is formatted as M:SS; channel and duration may be empty strings.
+
+    Raises:
+        YoutubeSearchError: If the search fails.
     """
+    key = " ".join(query.lower().split())
+    now = time.monotonic()
+    for old in [k for k, (expires, _results) in _recent_searches.items() if expires <= now]:
+        del _recent_searches[old]
+    if key in _recent_searches:
+        return _recent_searches[key][1]
+
     logging.info(f"Searching YouTube for: {query}")
-    num_results = 10
     # Unquoted deliberately. Everything after the colon is already taken as one
     # query, so quotes add nothing for multi-word searches -- they reach YouTube
     # as its exact-phrase operator instead. Since the route appends "karaoke",
@@ -219,30 +254,83 @@ def get_search_results(query: str) -> list[list[str]]:
     # which nothing contains, and YouTube answered with unrelated filler rather
     # than Bruno Mars. Partial titles are how people search at a party, so this
     # broke the common case.
-    yt_search = f"ytsearch{num_results}:{query}"
+    yt_search = f"ytsearch{NUM_SEARCH_RESULTS}:{query}"
+    entries = _search_as_command(yt_search) if _loaded_copy_outdated else _search(yt_search)
+    results = [
+        _search_result(entry) for entry in entries if entry.get("title") and entry.get("url")
+    ]
+    if results:
+        _recent_searches[key] = (now + SEARCH_MEMORY_SECONDS, results)
+    return results
+
+
+def _create_searcher() -> Any:
+    # Imported on first use, so gevent has patched the networking it relies on.
+    import yt_dlp
+
+    return yt_dlp.YoutubeDL(
+        {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "extract_flat": True,
+            "socket_timeout": SEARCH_TIMEOUT_SECONDS,
+        }
+    )
+
+
+def warm_up_search() -> None:
+    """Load yt-dlp and connect to YouTube before the first guest searches.
+
+    Both hold up the whole server for a moment, which mid-song could make the
+    TV stutter. At startup nobody notices.
+    """
+    from yt_dlp.networking.exceptions import RequestError
+
+    while len(_idle_searchers) < MAX_SEARCHES_AT_ONCE:
+        searcher = _create_searcher()
+        _idle_searchers.append(searcher)
+        try:
+            searcher.urlopen("https://www.youtube.com/generate_204").close()
+        except RequestError as e:
+            logging.warning(f"Couldn't connect to YouTube ahead of the first search: {e}")
+            return
+
+
+def _search(yt_search: str) -> list[dict]:
+    """Search with yt-dlp loaded into this process, which skips its slow startup."""
+    import yt_dlp
+
+    # Reusing a searcher reuses its open connection to YouTube, but each can
+    # only do one search at a time.
+    with _search_slots:
+        searcher = _idle_searchers.pop() if _idle_searchers else _create_searcher()
+        try:
+            return list(searcher.extract_info(yt_search, download=False)["entries"])
+        except yt_dlp.utils.YoutubeDLError as e:
+            raise YoutubeSearchError(str(e)) from e
+        finally:
+            _idle_searchers.append(searcher)
+
+
+def _search_as_command(yt_search: str) -> list[dict]:
+    """Search by running yt-dlp afresh, so an upgrade counts before a restart."""
     cmd = yt_dlp_cmd + ["-j", "--no-playlist", "--flat-playlist", yt_search]
     logging.debug(f"yt-dlp search command: {' '.join(cmd)}")
     try:
         output = subprocess.check_output(cmd).decode("utf-8", "ignore")
-        logging.debug(f"Search results: {output}")
-        results = []
-        for line in output.split("\n"):
-            if len(line) <= 2:
-                continue
-            j = json.loads(line)
-            if "title" not in j or "url" not in j:
-                continue
-            channel = j.get("channel") or j.get("uploader") or ""
-            duration_raw = j.get("duration")
-            duration_str = ""
-            if isinstance(duration_raw, (int, float)):
-                seconds = int(duration_raw)
-                duration_str = f"{seconds // 60}:{seconds % 60:02d}"
-            results.append([j["title"], j["url"], j["id"], channel, duration_str])
-        return results
-    except subprocess.CalledProcessError as e:
-        logging.debug(f"Error while executing search: {e}")
-        raise
+        return [json.loads(line) for line in output.splitlines() if line.strip()]
+    except (subprocess.CalledProcessError, json.JSONDecodeError) as e:
+        raise YoutubeSearchError(str(e)) from e
+
+
+def _search_result(entry: dict) -> list[str]:
+    seconds = entry.get("duration")
+    duration = ""
+    if isinstance(seconds, (int, float)):
+        duration = f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+    channel = entry.get("channel") or entry.get("uploader") or ""
+    return [entry["title"], entry["url"], entry["id"], channel, duration]
 
 
 def get_stream_url(video_url: str) -> str | None:

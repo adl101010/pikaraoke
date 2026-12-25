@@ -216,9 +216,10 @@
 </style>
 <script>
 	$(function () {
-		// Long enough that a slow typist finishes first: each search runs
-		// yt-dlp on the server, and YouTube blocks servers that ask too often.
-		const YOUTUBE_PAUSE_MS = 1500;
+		// Both counted from the last letter typed. The one for YouTube has to
+		// outlast the gap between letters: a search for every one of them would
+		// flood YouTube, which blocks servers that ask too often.
+		const YOUTUBE_PAUSE_MS = 500;
 		const LIBRARY_PAUSE_MS = 250;
 		const LIBRARY_SHOWN = 8;
 
@@ -245,6 +246,7 @@
 		const $library = $("#library-results");
 		const $youtube = $("#youtube-results");
 		let currentTerm = "";
+		let lastTypedAt = 0;
 		let libraryTimer = null;
 		let youtubeTimer = null;
 		let libraryPaths = [];
@@ -345,7 +347,9 @@
 				if (alsoYoutube) return;
 				const certain = songs.length && !songs[0].is_guess;
 				showYoutube(certain ? "offer" : "searching");
-				if (!certain) youtubeTimer = setTimeout(searchYoutube, YOUTUBE_PAUSE_MS);
+				if (!certain) {
+					youtubeTimer = setTimeout(searchYoutube, lastTypedAt + YOUTUBE_PAUSE_MS - Date.now());
+				}
 			});
 			if (alsoYoutube) searchYoutube();
 		}
@@ -353,6 +357,7 @@
 		$input.on("input", function () {
 			clearTimeout(libraryTimer);
 			clearTimeout(youtubeTimer);
+			lastTypedAt = Date.now();
 			libraryTimer = setTimeout(search, LIBRARY_PAUSE_MS, false);
 		});
 		$("#song-search-form").on("submit", function (e) {

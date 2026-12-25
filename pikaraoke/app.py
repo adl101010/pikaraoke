@@ -43,7 +43,7 @@ from pikaraoke.lib.local_time import format_local_clock, format_local_datetime
 from pikaraoke.lib.network import socket_origins_for
 from pikaraoke.lib.song_manager import SongManager
 from pikaraoke.lib.url_prefix import BasePathMiddleware
-from pikaraoke.lib.youtube_dl import upgrade_youtubedl
+from pikaraoke.lib.youtube_dl import upgrade_youtubedl, warm_up_search
 from pikaraoke.routes.admin import admin_bp
 from pikaraoke.routes.background_music import background_music_bp
 from pikaraoke.routes.batch_song_renamer import batch_song_renamer_bp
@@ -353,13 +353,18 @@ def main() -> None:
     # "<origin> is not an accepted origin" once a browser fails to connect.
     logging.info(f"Accepting socket connections from: {', '.join(socket_origins)}")
 
-    if not args.skip_youtubedl_upgrade:
-        # Read from preferences, not args: the channel persists in config.ini on
-        # the data volume, so a container recreated without the flag still comes
-        # back on the channel the admin chose.
-        spawn(upgrade_youtubedl, k.preferences.get_or_default("ytdl_update_channel"))
-    else:
-        logging.info("Skipping yt-dlp upgrade on startup")
+    def prepare_youtubedl() -> None:
+        # Upgraded before it's loaded, so searches start out on the new version.
+        if args.skip_youtubedl_upgrade:
+            logging.info("Skipping yt-dlp upgrade on startup")
+        else:
+            # Read from preferences, not args: the channel persists in config.ini
+            # on the data volume, so a container recreated without the flag still
+            # comes back on the channel the admin chose.
+            upgrade_youtubedl(k.preferences.get_or_default("ytdl_update_channel"))
+        warm_up_search()
+
+    spawn(prepare_youtubedl)
 
     # Pre-populate SERVER_NAME so gevent's pywsgi skips the reverse-DNS (getfqdn)
     # lookup it otherwise runs at startup, which can hang for a long time on hosts

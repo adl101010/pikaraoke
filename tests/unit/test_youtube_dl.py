@@ -1,18 +1,24 @@
 """Unit tests for youtube_dl module."""
 
+import json
 import subprocess
 import sys
+import time
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
+import yt_dlp
 
+from pikaraoke.lib import youtube_dl
 from pikaraoke.lib.youtube_dl import (
+    YoutubeSearchError,
     build_ytdl_download_command,
     get_search_results,
     get_youtube_id_from_url,
     get_youtubedl_build,
     get_youtubedl_version,
     upgrade_youtubedl,
+    warm_up_search,
 )
 
 
@@ -367,6 +373,20 @@ class TestGetYoutubedlBuild:
             assert get_youtubedl_build() == "nightly"
 
 
+@pytest.fixture
+def searcher():
+    """The loaded yt-dlp, faked, with nothing remembered from other tests."""
+    fake = MagicMock()
+    fake.extract_info.return_value = {"entries": []}
+    with (
+        patch("yt_dlp.YoutubeDL", return_value=fake),
+        patch.object(youtube_dl, "_recent_searches", {}),
+        patch.object(youtube_dl, "_idle_searchers", []),
+        patch.object(youtube_dl, "_loaded_copy_outdated", False),
+    ):
+        yield fake
+
+
 class TestSearchQueryIsNotQuoted:
     """The search term must reach YouTube unquoted.
 
@@ -378,17 +398,16 @@ class TestSearchQueryIsNotQuoted:
     quoting broke the common case.
     """
 
-    def _search_term(self, mock_check_output, query):
-        mock_check_output.return_value = b""
-        get_search_results(query)
-        cmd = mock_check_output.call_args[0][0]
-        return next(arg for arg in cmd if arg.startswith("ytsearch"))
+    @pytest.fixture
+    def search_term(self, searcher):
+        def run(query):
+            get_search_results(query)
+            return searcher.extract_info.call_args[0][0]
 
-    @patch("pikaraoke.lib.youtube_dl.subprocess.check_output")
-    def test_the_query_carries_no_quotes(self, mock_check_output):
-        term = self._search_term(mock_check_output, "when i was karaoke")
-        assert '"' not in term
-        assert term == "ytsearch10:when i was karaoke"
+        return run
+
+    def test_the_query_carries_no_quotes(self, search_term):
+        assert search_term("when i was karaoke") == "ytsearch10:when i was karaoke"
 
     @pytest.mark.parametrize(
         "query",
@@ -401,22 +420,78 @@ class TestSearchQueryIsNotQuoted:
             "99 problems karaoke",
         ],
     )
-    @patch("pikaraoke.lib.youtube_dl.subprocess.check_output")
-    def test_queries_pass_through_verbatim(self, mock_check_output, query):
+    def test_queries_pass_through_verbatim(self, search_term, query):
         """Everything after the colon is already one query; don't reshape it."""
-        assert self._search_term(mock_check_output, query) == f"ytsearch10:{query}"
+        assert search_term(query) == f"ytsearch10:{query}"
 
-    @patch("pikaraoke.lib.youtube_dl.subprocess.check_output")
-    def test_a_guest_can_still_ask_for_an_exact_phrase(self, mock_check_output):
+    def test_a_guest_can_still_ask_for_an_exact_phrase(self, search_term):
         """Quotes the guest typed are theirs to keep -- we just add none."""
-        term = self._search_term(mock_check_output, '"exact phrase" karaoke')
-        assert term == 'ytsearch10:"exact phrase" karaoke'
+        assert search_term('"exact phrase" karaoke') == 'ytsearch10:"exact phrase" karaoke'
 
-    @patch("pikaraoke.lib.youtube_dl.subprocess.check_output")
-    def test_results_are_parsed_from_the_output(self, mock_check_output):
-        mock_check_output.return_value = (
-            b'{"title": "Song A", "url": "http://a", "id": "aaaaaaaaaaa",'
-            b' "channel": "Chan", "duration": 125}\n'
-        )
-        results = get_search_results("anything")
-        assert results == [["Song A", "http://a", "aaaaaaaaaaa", "Chan", "2:05"]]
+
+class TestSearchResults:
+    ENTRY = {
+        "title": "Song A",
+        "url": "http://a",
+        "id": "aaaaaaaaaaa",
+        "channel": "Chan",
+        "duration": 125.0,
+    }
+    RESULT = ["Song A", "http://a", "aaaaaaaaaaa", "Chan", "2:05"]
+
+    def test_reads_an_entry(self, searcher):
+        searcher.extract_info.return_value = {"entries": [self.ENTRY, {"id": "x", "title": None}]}
+        assert get_search_results("anything") == [self.RESULT]
+
+    def test_repeats_do_not_ask_youtube_again(self, searcher):
+        searcher.extract_info.return_value = {"entries": [self.ENTRY]}
+        get_search_results("Dancing  Queen")
+        assert get_search_results("dancing queen ") == [self.RESULT]
+        searcher.extract_info.assert_called_once()
+
+    def test_repeats_are_forgotten_in_time(self, searcher):
+        searcher.extract_info.return_value = {"entries": [self.ENTRY]}
+        get_search_results("creep")
+        later = time.monotonic() + youtube_dl.SEARCH_MEMORY_SECONDS + 1
+        with patch("pikaraoke.lib.youtube_dl.time.monotonic", return_value=later):
+            get_search_results("creep")
+        assert searcher.extract_info.call_count == 2
+
+    def test_an_empty_answer_is_not_remembered(self, searcher):
+        get_search_results("creep")
+        get_search_results("creep")
+        assert searcher.extract_info.call_count == 2
+
+    def test_a_searcher_is_reused_even_after_a_failure(self, searcher):
+        searcher.extract_info.side_effect = yt_dlp.utils.DownloadError("HTTP Error 403")
+        with pytest.raises(YoutubeSearchError):
+            get_search_results("halo")
+        assert youtube_dl._idle_searchers == [searcher]
+
+    def test_warming_up_readies_every_searcher(self, searcher):
+        warm_up_search()
+        assert len(youtube_dl._idle_searchers) == youtube_dl.MAX_SEARCHES_AT_ONCE
+
+    def test_warming_up_offline_is_harmless(self, searcher):
+        searcher.urlopen.side_effect = yt_dlp.networking.exceptions.TransportError("offline")
+        warm_up_search()
+        get_search_results("creep")
+        searcher.extract_info.assert_called_once()
+
+    def test_an_upgrade_takes_effect_without_a_restart(self, searcher):
+        line = json.dumps(self.ENTRY).encode() + b"\n"
+        with (
+            patch.object(youtube_dl, "_loaded_copy_outdated", True),
+            patch("pikaraoke.lib.youtube_dl.subprocess.check_output", return_value=line),
+        ):
+            assert get_search_results("creep") == [self.RESULT]
+        searcher.extract_info.assert_not_called()
+
+    def test_upgrading_marks_the_loaded_copy_outdated(self):
+        with (
+            patch.object(youtube_dl, "_loaded_copy_outdated", False),
+            patch("pikaraoke.lib.youtube_dl.get_youtubedl_version", return_value="2026.12.01"),
+            patch("subprocess.check_output", return_value=b"installed with pip"),
+        ):
+            upgrade_youtubedl()
+            assert youtube_dl._loaded_copy_outdated
