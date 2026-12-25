@@ -235,8 +235,8 @@
 			guess: {{ _("Did you mean") | tojson }},
 			{# MSG: Button that shows the rest of a list of songs. SONG_COUNT is replaced with a number. #}
 			showMore: {{ _("Show SONG_COUNT more") | tojson }},
-			{# MSG: Button that shows other uploads of a song on YouTube. SONG_COUNT is replaced with a number. #}
-			otherVersions: {{ _("Show other versions (SONG_COUNT)") | tojson }},
+			{# MSG: Button that shows the rest of the YouTube results, which may include other songs. SONG_COUNT is replaced with a number. #}
+			moreOptions: {{ _("Show more options (SONG_COUNT)") | tojson }},
 			{# MSG: Shown when a song couldn't be added because the server didn't answer. #}
 			addFailed: {{ _("That didn't work. Try again.") | tojson }},
 		};
@@ -316,7 +316,7 @@
 				}
 				const $rows = found.results.map(youtubeRow);
 				if ($rows.length) $rows[0].addClass("best-match");
-				fillList($youtube, $rows, 1, TEXT.otherVersions);
+				fillList($youtube, $rows, 1, TEXT.moreOptions);
 				showYoutube($rows.length ? "results" : "empty");
 				$youtube.find(".show-more").toggleClass("is-hidden", $rows.length < 2);
 			}).fail(function () {
@@ -610,8 +610,8 @@
 
 <div id="youtube-results" class="search-section is-hidden">
 	<div data-state="offer">
-		{# MSG: Button that looks on YouTube for more versions of a song the library already has. #}
-		<button type="button" class="button is-fullwidth search-youtube">{% trans %}Find other versions on YouTube{% endtrans %}</button>
+		{# MSG: Button that also searches YouTube when the library already has matches. #}
+		<button type="button" class="button is-fullwidth search-youtube">{% trans %}Find more options on YouTube{% endtrans %}</button>
 	</div>
 	<div data-state="searching">
 		{# MSG: Shown while YouTube is being searched. #}
